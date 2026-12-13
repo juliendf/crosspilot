@@ -1,0 +1,100 @@
+---
+title: Docker & PostgreSQL
+description: Single-container deployment, the ./data volume, UID 1000 permissions, optional PostgreSQL, upgrades and backups.
+---
+
+## The single container
+
+The root `Dockerfile` builds one image that runs the FastAPI backend on port 8000 and serves the built React app as static files from the same process. The published image is `ghcr.io/juliendf/crosspilot:latest`.
+
+`docker-compose.yml` (trimmed to the essentials):
+
+```yaml
+services:
+  crosspilot:
+    image: ghcr.io/juliendf/crosspilot:latest
+    # build: .   # uncomment to build locally from the root Dockerfile
+    container_name: crosspilot
+    restart: unless-stopped
+    ports:
+      - "${CROSSPILOT_PORT:-8000}:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+```
+
+On start, the container runs `alembic upgrade head` (schema migrations) and then starts uvicorn. The healthcheck polls `/readyz` inside the container.
+
+## The `./data` volume
+
+Everything persistent lives in `/data` inside the container, bind-mounted to `./data` on the host:
+
+- `crosspilot.db` — the SQLite database (default `DATABASE_URL=sqlite:////data/crosspilot.db`).
+- `custom_knowledge.md` — optional [custom coaching knowledge](/self-hosting/ai-providers/#custom-coaching-knowledge).
+
+### UID 1000 permissions
+
+The container runs as a **non-root user with UID/GID 1000**. On Linux hosts, a bind-mounted `./data` created by your own user (often UID 1000 already, but not always) can be unwritable for the container. Fix it once:
+
+```bash
+sudo chown -R 1000:1000 ./data
+```
+
+Symptom of the wrong owner: the container starts but fails on database writes, or Alembic migrations crash at boot. See [Troubleshooting](/reference/troubleshooting/#the-container-cannot-write-to-data).
+
+## Ports
+
+- Inside the container, the app always listens on **8000**.
+- The host port is `CROSSPILOT_PORT` (default `8000`). Change it in `.env` if 8000 is taken: `CROSSPILOT_PORT=8001`.
+
+## PostgreSQL (optional)
+
+SQLite is fine for a single user or a household. For multi-user or hosted use, add the PostgreSQL override:
+
+```bash
+POSTGRES_PASSWORD=your-db-password docker compose \
+  -f docker-compose.yml -f docker-compose.postgres.yml up -d
+```
+
+The override adds a `postgres:16-alpine` service (with its own healthcheck and a `pgdata` named volume) and sets the app's `DATABASE_URL` to `postgresql+psycopg://crosspilot:<password>@postgres:5432/crosspilot`. `POSTGRES_USER` and `POSTGRES_DB` default to `crosspilot`.
+
+Credentials come from your shell or `.env` — `POSTGRES_PASSWORD` is required, there is no default.
+
+## Upgrades
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Migrations run automatically at container start (`alembic upgrade head`), so upgrading is pull + restart. With the PostgreSQL compose files, pass both `-f` flags again.
+
+## Backups
+
+### SQLite
+
+Stop writes briefly and copy the file:
+
+```bash
+docker compose stop crosspilot
+tar czf crosspilot-backup-$(date +%F).tar.gz ./data
+docker compose start crosspilot
+```
+
+Or hot-copy with SQLite's backup command if you cannot stop the container:
+
+```bash
+docker exec crosspilot python -c \
+  "import sqlite3; sqlite3.connect('/data/crosspilot.db').backup(sqlite3.connect('/tmp/backup.db'))" \
+  && docker cp crosspilot:/tmp/backup.db ./crosspilot-backup.db
+```
+
+### PostgreSQL
+
+```bash
+docker exec crosspilot-postgres \
+  pg_dump -U crosspilot crosspilot > crosspilot-backup.sql
+```
+
+Restore with `psql crosspilot < crosspilot-backup.sql` into a fresh database. The `pgdata` named volume itself can also be included in host-level volume backups.

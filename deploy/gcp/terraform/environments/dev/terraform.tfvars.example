@@ -1,0 +1,17 @@
+# CrossPilot DEV Environment Variables
+# Copy this file to terraform.tfvars and fill in the values
+
+# GCP Billing Account ID (find with: gcloud beta billing accounts list)
+billing_account = "YOUR_BILLING_ACCOUNT_ID"
+
+# GCP Region
+region = "europe-west6"
+
+# DEV Domain
+domain = "crosspilot.app"
+
+# First apply: keep Cloud Run disabled until image and secret versions exist
+enable_cloud_run = false
+
+# Immutable backend image to deploy
+backend_image = "europe-west6-docker.pkg.dev/crosspilot-dev/crosspilot/crosspilot-backend:dev-<tag>"

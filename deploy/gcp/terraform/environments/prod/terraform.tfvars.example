@@ -1,0 +1,14 @@
+# CrossPilot PROD Environment Variables
+# Copy this file to terraform.tfvars and fill in the values
+
+# GCP Billing Account ID (find with: gcloud beta billing accounts list)
+billing_account = "YOUR_BILLING_ACCOUNT_ID"
+
+# GCP Region
+region = "europe-west6"
+
+# PROD Domain
+domain = "crosspilot.app"
+
+# Immutable backend image to deploy
+backend_image = "europe-west6-docker.pkg.dev/crosspilot-prod/crosspilot/crosspilot-backend:prod-<tag>"

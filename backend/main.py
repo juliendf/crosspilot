@@ -1,0 +1,224 @@
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+
+# Load environment variables
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Apply pending Alembic migrations on startup (AUTO_MIGRATE=true default)."""
+    try:
+        from db.migrations import run_migrations
+
+        await asyncio.to_thread(run_migrations)
+    except Exception:
+        logger.exception("Database migration step failed at startup")
+        raise
+    yield
+
+
+app = FastAPI(
+    title="CrossPilot API",
+    description="Backend API for CrossPilot",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# CORS Configuration
+# Origins come from the centralized Settings (ALLOWED_ORIGINS, comma-separated)
+# and default to the local development origin.
+from config import get_settings
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().allowed_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class _NonSSEResponseGZipMiddleware:
+    """Apply GZip compression while automatically skipping SSE (`text/event-stream`) responses."""
+
+    def __init__(self, app, minimum_size: int = 1000, compresslevel: int = 9) -> None:
+        self.app = app
+        self.minimum_size = minimum_size
+        self.compresslevel = compresslevel
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        bypass_sse = False
+
+        async def _guarded_app(inner_scope, inner_receive, gzip_send):
+            async def _routing_send(message):
+                nonlocal bypass_sse
+                if message["type"] == "http.response.start":
+                    headers = Headers(raw=message.get("headers", []))
+                    if "text/event-stream" in headers.get("content-type", "").lower():
+                        bypass_sse = True
+                        await send(message)
+                        return
+                if bypass_sse:
+                    await send(message)
+                    return
+                await gzip_send(message)
+
+            await self.app(inner_scope, inner_receive, _routing_send)
+
+        gzip_app = GZipMiddleware(
+            _guarded_app,
+            minimum_size=self.minimum_size,
+            compresslevel=self.compresslevel,
+        )
+        await gzip_app(scope, receive, send)
+
+
+app.add_middleware(_NonSSEResponseGZipMiddleware, minimum_size=1000)
+
+
+@app.get("/")
+async def root():
+    """Serve the built SPA index.html in self-hosted mode, JSON otherwise."""
+    index_file = Path(get_settings().static_dir) / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    return {"message": "CrossPilot API is running"}
+
+
+def mount_spa_static(target_app: FastAPI, static_dir: Path) -> bool:
+    """Mount the built SPA static files onto ``target_app``.
+
+    Registers a catch-all GET route serving static assets and falling back to
+    ``index.html`` for client-side routes. Must be called AFTER all API routers
+    are included so ``/api/*``, health and docs routes keep priority.
+
+    Args:
+        target_app: FastAPI application to attach the SPA to.
+        static_dir: Directory containing the built frontend (with index.html).
+
+    Returns:
+        True when the SPA was mounted, False when ``static_dir`` does not
+        contain a built frontend (local Vite dev mode).
+    """
+    static_dir = Path(static_dir)
+    index_file = static_dir / "index.html"
+    if not (static_dir.is_dir() and index_file.is_file()):
+        return False
+
+    assets_dir = static_dir / "assets"
+    if assets_dir.is_dir():
+        target_app.mount(
+            "/assets", StaticFiles(directory=assets_dir), name="spa_assets"
+        )
+
+    static_root = static_dir.resolve()
+
+    @target_app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_catch_all(full_path: str):
+        """Serve static files or fall back to the SPA entry point.
+
+        Args:
+            full_path: Requested path relative to the static root.
+
+        Returns:
+            FileResponse for existing files or index.html; 404 JSON for
+            unknown /api/* paths (so API 404s never return HTML) and for
+            path-traversal attempts escaping the static root.
+        """
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+
+        candidate = (static_root / full_path).resolve()
+        if not candidate.is_relative_to(static_root):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(static_root / "index.html")
+
+    return True
+
+
+async def _health_payload() -> dict:
+    """Basic health check - always returns 200 if the app is running."""
+    return {
+        "status": "healthy",
+        "commit_sha": os.getenv("COMMIT_SHA") or "unknown",
+    }
+
+
+@app.get("/health")
+async def health_check_legacy():
+    return await _health_payload()
+
+
+@app.get("/healthz")
+async def health_check():
+    return await _health_payload()
+
+
+@app.get("/readyz")
+async def readiness_check():
+    """
+    Readiness check - verifies critical dependencies are available.
+    Returns 200 if all dependencies are healthy, 503 otherwise.
+    """
+    checks = {
+        "api": "healthy",
+        "database": "unknown"
+    }
+
+    try:
+        from db.session import check_database_connection
+
+        await asyncio.to_thread(check_database_connection)
+        checks["database"] = "healthy"
+        return {"status": "ready", "checks": checks}
+    except Exception:
+        logger.exception("Readiness check failed")
+        checks["database"] = "unhealthy"
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "checks": checks},
+        )
+
+# Include Routers
+from api.routes import workouts, chat, users, admin, wods, auth
+from api.routes import config as config_routes
+
+app.include_router(config_routes.router)
+app.include_router(auth.router)
+app.include_router(workouts.router)
+app.include_router(chat.router)
+app.include_router(users.router)
+app.include_router(admin.router)
+app.include_router(wods.router, prefix="/api/wods", tags=["WODs"])
+
+from api.routes import feedback
+app.include_router(feedback.router)
+
+from api.routes import training_plans, training_plan_sessions
+app.include_router(training_plans.router)
+app.include_router(training_plan_sessions.router)
+
+# Serve the built SPA (self-hosted single-container mode). No-op when the
+# static directory is absent (local Vite dev mode).
+mount_spa_static(app, Path(get_settings().static_dir))

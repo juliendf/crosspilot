@@ -1,0 +1,288 @@
+"""
+Tests for centralized configuration (backend/config.py) and the public
+runtime config endpoint (GET /api/config).
+
+Covers (spec Phase 0, Section 3.2):
+    - Self-hosted default values.
+    - Hosted SaaS env overrides (ENABLE_RATE_LIMITS, SHOW_LANDING_PAGE,
+      INVITE_CODE / BETA_CODE fallback).
+    - GET /api/config returns 200 with the expected keys and never exposes
+      secret fields.
+    - validate_startup() production guard + development/pytest fallback.
+"""
+
+import os
+from contextlib import contextmanager
+
+import pytest
+
+from config import (
+    APP_VERSION,
+    Settings,
+    get_settings,
+    reset_settings_cache,
+)
+
+
+# Every env var read by Settings.from_env() — saved/restored around tests so
+# mutations never leak into other test modules.
+CONFIG_ENV_KEYS = [
+    "ENVIRONMENT",
+    "DATABASE_URL",
+    "SECRET_KEY",
+    "AUTH_MODE",
+    "ALLOW_REGISTRATION",
+    "REQUIRE_INVITE_CODE",
+    "INVITE_CODE",
+    "BETA_CODE",
+    "ADMIN_EMAIL",
+    "ENABLE_RATE_LIMITS",
+    "DEFAULT_USER_TIER",
+    "SHOW_LANDING_PAGE",
+    "ACCESS_TOKEN_EXPIRE_MINUTES",
+    "REFRESH_TOKEN_EXPIRE_DAYS",
+    "COOKIE_SECURE",
+    "AI_PROVIDER",
+    "GEMINI_API_KEY",
+    "GEMINI_MODEL",
+    "AI_BASE_URL",
+    "AI_API_KEY",
+    "AI_MODEL",
+    "AI_TIMEOUT_SECONDS",
+    "AI_SUPPORTS_JSON_MODE",
+    "AI_SUPPORTS_TOOLS",
+    "ALLOW_UI_AI_CONFIG",
+    "ALLOWED_ORIGINS",
+    "STATIC_DIR",
+    "TZ",
+    "CUSTOM_KNOWLEDGE_PATH",
+]
+
+
+@contextmanager
+def configure_env(default_environment="development", **overrides):
+    """Temporarily clear config env vars, apply overrides, rebuild settings.
+
+    Args:
+        default_environment: ENVIRONMENT value applied unless overridden. Pass
+            None to leave ENVIRONMENT unset (to observe the raw production
+            default).
+        **overrides: Env var name -> raw string value to set.
+
+    Yields:
+        None. Restores the previous environment and settings cache on exit.
+    """
+    saved = {key: os.environ.get(key) for key in CONFIG_ENV_KEYS}
+    for key in CONFIG_ENV_KEYS:
+        os.environ.pop(key, None)
+    if default_environment:
+        overrides.setdefault("ENVIRONMENT", default_environment)
+    for key, value in overrides.items():
+        os.environ[key] = value
+    reset_settings_cache()
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        reset_settings_cache()
+
+
+def fresh_settings(**overrides) -> Settings:
+    """Build a Settings instance from a temporary environment.
+
+    Args:
+        **overrides: Env var name -> raw string value to set.
+
+    Returns:
+        Settings built under the temporary environment (already restored).
+    """
+    with configure_env(**overrides):
+        return get_settings()
+
+
+class TestSelfHostedDefaults:
+    """Self-hosted defaults (no env vars set)."""
+
+    def test_defaults_match_spec(self):
+        """Self-hosted profile: rate limits off, open registration, no landing."""
+        with configure_env(default_environment=None):
+            assert Settings.from_env().environment == "production"
+
+        settings = fresh_settings()
+
+        assert settings.enable_rate_limits is False
+        assert settings.require_invite_code is False
+        assert settings.show_landing_page is False
+        assert settings.auth_mode == "local"
+        assert settings.allow_registration is True
+        assert settings.allow_ui_ai_config is True
+        assert settings.ai_provider == "gemini"
+
+    def test_default_tier_is_elite_when_rate_limits_off(self):
+        """Unset DEFAULT_USER_TIER resolves to elite when limits are off."""
+        settings = fresh_settings()
+        assert settings.effective_default_tier == "elite"
+
+    def test_cors_defaults_to_local_dev_origin(self):
+        """ALLOWED_ORIGINS defaults to the Vite dev server origin."""
+        settings = fresh_settings()
+        assert settings.allowed_origins_list == ["http://localhost:5173"]
+
+
+class TestSaaSOverrides:
+    """Hosted SaaS profile via environment overrides."""
+
+    def test_saas_flags(self):
+        """SaaS env vars flip the self-hosted defaults."""
+        settings = fresh_settings(
+            ENABLE_RATE_LIMITS="true",
+            SHOW_LANDING_PAGE="true",
+            ALLOWED_ORIGINS="https://crosspilot.app",
+        )
+
+        assert settings.enable_rate_limits is True
+        assert settings.show_landing_page is True
+        assert settings.allowed_origins_list == ["https://crosspilot.app"]
+
+    def test_default_tier_is_free_when_rate_limits_on(self):
+        """Unset DEFAULT_USER_TIER resolves to free when limits are on."""
+        settings = fresh_settings(ENABLE_RATE_LIMITS="true")
+        assert settings.effective_default_tier == "free"
+
+    def test_explicit_default_tier_wins(self):
+        """An explicit DEFAULT_USER_TIER always takes precedence."""
+        settings = fresh_settings(ENABLE_RATE_LIMITS="true", DEFAULT_USER_TIER="premium")
+        assert settings.effective_default_tier == "premium"
+
+    def test_invite_code_fallback_to_beta_code(self):
+        """INVITE_CODE wins, otherwise legacy BETA_CODE is used."""
+        settings = fresh_settings(INVITE_CODE="NEWCODE", BETA_CODE="LEGACY")
+        assert settings.effective_invite_code == "NEWCODE"
+
+        settings = fresh_settings(BETA_CODE="LEGACY")
+        assert settings.effective_invite_code == "LEGACY"
+
+        settings = fresh_settings()
+        assert settings.effective_invite_code == ""
+
+    def test_invalid_choice_raises(self):
+        """Disallowed enum values are rejected at construction time."""
+        with configure_env(AUTH_MODE="openid"):
+            with pytest.raises(ValueError):
+                get_settings()
+
+
+class TestValidateStartup:
+    """Production guard and dev fallback for SECRET_KEY."""
+
+    def test_production_missing_secret_key_raises(self):
+        """Production + AUTH_MODE=local without SECRET_KEY raises RuntimeError."""
+        with configure_env(ENVIRONMENT="production"):
+            settings = Settings.from_env()
+            with pytest.raises(RuntimeError):
+                settings.validate_startup()
+
+    def test_production_short_secret_key_raises(self):
+        """A SECRET_KEY shorter than 32 chars is rejected in production."""
+        with configure_env(ENVIRONMENT="production", SECRET_KEY="too-short"):
+            settings = Settings.from_env()
+            with pytest.raises(RuntimeError):
+                settings.validate_startup()
+
+    def test_production_valid_secret_key_passes(self):
+        """A long enough SECRET_KEY validates cleanly."""
+        with configure_env(ENVIRONMENT="production", SECRET_KEY="x" * 32):
+            settings = Settings.from_env()
+            settings.validate_startup()
+
+    def test_development_missing_secret_key_falls_back(self, caplog):
+        """Development applies a deterministic fallback with a warning."""
+        with configure_env(ENVIRONMENT="development"):
+            first = get_settings()
+            assert len(first.secret_key) >= 32
+            assert any("fallback" in record.message.lower() for record in caplog.records)
+
+            reset_settings_cache()
+            second = get_settings()
+            assert second.secret_key == first.secret_key  # deterministic
+
+    def test_auth_mode_none_never_raises(self):
+        """AUTH_MODE=none does not require a SECRET_KEY, even in production."""
+        settings = fresh_settings(ENVIRONMENT="production", AUTH_MODE="none")
+        settings.validate_startup()
+
+
+class TestPublicConfigEndpoint:
+    """GET /api/config returns non-secret runtime flags."""
+
+    SECRET_FIELDS = [
+        "secret_key",
+        "secretKey",
+        "gemini_api_key",
+        "geminiApiKey",
+        "database_url",
+        "databaseUrl",
+        "invite_code",
+        "inviteCode",
+        "admin_email",
+        "adminEmail",
+    ]
+
+    async def test_get_config_defaults(self, client):
+        """200 with expected keys and self-hosted defaults."""
+        with configure_env():
+            response = await client.get("/api/config")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert set(data.keys()) == {
+            "authMode",
+            "allowRegistration",
+            "requireInviteCode",
+            "enableRateLimits",
+            "showLandingPage",
+            "allowUiAiConfig",
+            "needsSetup",
+            "aiProvider",
+            "version",
+        }
+        assert data["authMode"] == "local"
+        assert data["enableRateLimits"] is False
+        assert data["requireInviteCode"] is False
+        assert data["showLandingPage"] is False
+        # Phase 2: needsSetup is now wired to the users table; the test
+        # database is empty, so the first admin signup screen is expected.
+        assert data["needsSetup"] is True
+        assert data["version"] == APP_VERSION
+
+    async def test_get_config_saas_overrides(self, client):
+        """Env overrides are reflected in the public payload."""
+        with configure_env(ENABLE_RATE_LIMITS="true", SHOW_LANDING_PAGE="true"):
+            response = await client.get("/api/config")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["enableRateLimits"] is True
+        assert data["showLandingPage"] is True
+
+    async def test_get_config_never_exposes_secrets(self, client):
+        """Secret values are absent from keys and body, even when set."""
+        with configure_env(
+            SECRET_KEY="x" * 40,
+            GEMINI_API_KEY="super-secret",
+            INVITE_CODE="SECRET-CODE",
+            ADMIN_EMAIL="admin@crosspilot.app",
+            DATABASE_URL="postgresql://user:pass@host/db",
+        ):
+            response = await client.get("/api/config")
+
+        assert response.status_code == 200
+        body = response.text
+        for field in self.SECRET_FIELDS:
+            assert field not in body
+        for secret in ("super-secret", "SECRET-CODE", "admin@crosspilot.app", "x" * 40):
+            assert secret not in body
