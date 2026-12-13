@@ -263,6 +263,45 @@ class TestRegisterBootstrapAdmin:
             })
         assert response.json()["user"]["role"] == "user"
 
+    async def test_upgraded_instance_with_existing_users_gets_no_bootstrap(
+        self, auth_env
+    ):
+        """Regression: a v0.1.0 database with users but no marker row must
+        never promote the next registrant to admin."""
+        with get_db_session() as session:
+            session.add(
+                User(
+                    id="legacy-user-1",
+                    email="legacy-admin@example.com",
+                    password_hash=None,
+                    name="Legacy Admin",
+                    tier="free",
+                    role="admin",
+                    beta_approved=True,
+                )
+            )
+            assert (
+                session.query(AppSetting)
+                .filter(AppSetting.key == BOOTSTRAP_ADMIN_SETTING_KEY)
+                .one_or_none()
+                is None
+            )
+
+        assert auth_env.admin_email == ""
+        user, _token = auth_service.register_user(
+            "newcomer@example.com", "another-password", "Newcomer"
+        )
+
+        assert user.role.value == "user"
+        with get_db_session() as session:
+            # The legacy instance never becomes "bootstrapable" again.
+            assert (
+                session.query(AppSetting)
+                .filter(AppSetting.key == BOOTSTRAP_ADMIN_SETTING_KEY)
+                .one_or_none()
+                is None
+            )
+
 
 class TestRegisterRateLimit:
     """POST /api/auth/register rate limiting (IP + email, fail closed)."""

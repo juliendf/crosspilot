@@ -215,16 +215,24 @@ def _claim_bootstrap_admin(session) -> bool:
     the row insert and exactly one committed transaction wins, so parallel
     signups (e.g. under ``asyncio.gather()``) can never produce more than
     one bootstrap admin. The marker commits together with the user row, so
-    a rolled-back registration never burns the slot.
+    a rolled-back registration never burns the slot. The claim is refused
+    outright when the ``users`` table is already populated, so instances
+    upgraded from a version without the marker are never re-bootstrapped.
 
     Args:
         session: Active SQLAlchemy session sharing the registration
             transaction.
 
     Returns:
-        True when the caller won the claim, False when a concurrent
-        registration claimed the slot first.
+        True when the caller won the claim, False when the database
+        already contained users (upgraded instance, no retroactive
+        promotion) or a concurrent registration claimed the slot first.
     """
+    # Upgraded instances: a pre-existing user table means the bootstrap
+    # slot was already consumed in spirit, even though the marker row was
+    # only introduced by this version. Never promote a later registrant.
+    if session.query(User.id).first() is not None:
+        return False
     try:
         with session.begin_nested():
             session.add(
