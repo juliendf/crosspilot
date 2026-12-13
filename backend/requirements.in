@@ -1,0 +1,14 @@
+# Direct runtime dependencies.
+# Regenerate requirements.txt with:
+#   uv pip compile requirements.in -o requirements.txt --python-version 3.11 --no-header
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+google-genai==3.7.0
+python-dotenv==1.2.4
+pydantic[email]==2.14.4  # minimum 2.12.5 required by google-genai 3.7.0
+httpx>=0.28.1
+pwdlib[argon2]>=0.2.1  # Argon2id password hashing
+pyjwt>=2.9,<3.0  # HS256 access tokens
+sqlalchemy>=2.0.30,<3.0
+alembic>=1.13,<2.0
+psycopg[binary]>=3.2,<4.0  # enables postgresql+psycopg:// URLs without libpq-dev

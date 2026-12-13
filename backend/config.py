@@ -1,0 +1,300 @@
+"""
+Centralized application configuration (Phase 0 of the self-hosting migration).
+
+All runtime configuration is read from environment variables into a typed
+`Settings` model. Non-secret runtime flags are exposed to the frontend via
+`GET /api/config` (see `api/routes/config.py`) — never bake runtime behavior
+into build-time `VITE_*` env vars.
+
+Usage:
+    from config import get_settings
+
+    settings = get_settings()
+
+The settings object is cached with `@lru_cache`; tests can invalidate it with
+`reset_settings_cache()` after mutating `os.environ`.
+"""
+
+import logging
+import os
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+APP_VERSION = "1.0.0"
+
+# Deterministic fallback secret used ONLY in development/pytest so tests and
+# local dev servers keep working without a configured SECRET_KEY.
+_DEV_FALLBACK_SECRET_KEY = "crosspilot-dev-secret-key-change-me-0123456789"
+
+
+def _get_bool(name: str, default: bool) -> bool:
+    """Read a boolean env var accepting common truthy/falsy spellings.
+
+    Args:
+        name: Environment variable name.
+        default: Value used when the variable is unset or empty.
+
+    Returns:
+        Parsed boolean value.
+
+    Raises:
+        ValueError: If the value is not a recognized boolean spelling.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    if raw.lower() in ("1", "true", "yes", "on"):
+        return True
+    if raw.lower() in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"Invalid boolean for {name}: {raw!r}")
+
+
+def _get_int(name: str, default: int) -> int:
+    """Read an integer env var with a default fallback.
+
+    Args:
+        name: Environment variable name.
+        default: Value used when the variable is unset or empty.
+
+    Returns:
+        Parsed integer value.
+
+    Raises:
+        ValueError: If the value is not a valid integer.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    return int(raw)
+
+
+def _get_float(name: str, default: float) -> float:
+    """Read a float env var with a default fallback.
+
+    Args:
+        name: Environment variable name.
+        default: Value used when the variable is unset or empty.
+
+    Returns:
+        Parsed float value.
+
+    Raises:
+        ValueError: If the value is not a valid float.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    return float(raw)
+
+
+def _get_choice(
+    name: str,
+    default: str,
+    choices: tuple[str, ...],
+) -> str:
+    """Read an enum-like env var restricted to a fixed set of values.
+
+    Args:
+        name: Environment variable name.
+        default: Value used when the variable is unset or empty.
+        choices: Allowed values.
+
+    Returns:
+        The validated string value.
+
+    Raises:
+        ValueError: If the value is not one of `choices`.
+    """
+    raw = os.getenv(name, "").strip()
+    value = raw or default
+    if value not in choices:
+        raise ValueError(f"Invalid value for {name}: {raw!r} (allowed: {choices})")
+    return value
+
+
+class Settings(BaseModel):
+    """Typed application settings loaded from environment variables.
+
+    Field defaults match the self-hosted profile from the migration spec
+    (Section 2 env matrix). Hosted SaaS overrides everything via env vars.
+    """
+
+    # --- Core / deployment ---
+    environment: Literal["development", "production"] = "production"
+    database_url: str = "sqlite:////data/crosspilot.db"
+    secret_key: str = ""
+    auth_mode: Literal["local", "none"] = "local"
+
+    # --- Access gating ---
+    allow_registration: bool = True
+    require_invite_code: bool = False
+    invite_code: str = ""
+    beta_code: str = ""
+    admin_email: str = ""
+
+    # --- Rate limits / tiers ---
+    enable_rate_limits: bool = False
+    default_user_tier: Literal["free", "premium", "elite", ""] = ""
+
+    # --- UI mode ---
+    show_landing_page: bool = False
+
+    # --- Auth tokens ---
+    access_token_expire_minutes: int = 60
+    refresh_token_expire_days: int = 30
+    cookie_secure: bool = False
+
+    # --- AI provider ---
+    ai_provider: Literal["gemini", "openai_compatible"] = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    openai_api_key: str = ""
+    ai_base_url: str = ""
+    ai_api_key: str = ""
+    ai_model: str = ""
+    ai_timeout_seconds: float = 20.0
+    ai_supports_json_mode: Literal["auto", "true", "false"] = "auto"
+    ai_supports_tools: Literal["auto", "true", "false"] = "auto"
+    allow_ui_ai_config: bool = True
+
+    # --- Serving / misc ---
+    allowed_origins: str = "http://localhost:5173"
+    static_dir: str = "/app/static"
+    tz: str = "UTC"
+    custom_knowledge_path: str = "/data/custom_knowledge.md"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        """Build a Settings instance from the current environment.
+
+        Returns:
+            Settings populated from environment variables with spec defaults.
+
+        Raises:
+            ValueError: On malformed or disallowed env values.
+        """
+        return cls(
+            environment=_get_choice("ENVIRONMENT", "production", ("development", "production")),
+            database_url=os.getenv("DATABASE_URL", "sqlite:////data/crosspilot.db"),
+            secret_key=os.getenv("SECRET_KEY", ""),
+            auth_mode=_get_choice("AUTH_MODE", "local", ("local", "none")),
+            allow_registration=_get_bool("ALLOW_REGISTRATION", True),
+            require_invite_code=_get_bool("REQUIRE_INVITE_CODE", False),
+            invite_code=os.getenv("INVITE_CODE", ""),
+            beta_code=os.getenv("BETA_CODE", ""),
+            admin_email=os.getenv("ADMIN_EMAIL", ""),
+            enable_rate_limits=_get_bool("ENABLE_RATE_LIMITS", False),
+            default_user_tier=_get_choice(
+                "DEFAULT_USER_TIER", "", ("free", "premium", "elite", "")
+            ),
+            show_landing_page=_get_bool("SHOW_LANDING_PAGE", False),
+            access_token_expire_minutes=_get_int("ACCESS_TOKEN_EXPIRE_MINUTES", 60),
+            refresh_token_expire_days=_get_int("REFRESH_TOKEN_EXPIRE_DAYS", 30),
+            cookie_secure=_get_bool("COOKIE_SECURE", False),
+            ai_provider=_get_choice(
+                "AI_PROVIDER", "gemini", ("gemini", "openai_compatible")
+            ),
+            gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
+            gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+            ai_base_url=os.getenv("AI_BASE_URL", ""),
+            ai_api_key=os.getenv("AI_API_KEY", ""),
+            ai_model=os.getenv("AI_MODEL", ""),
+            ai_timeout_seconds=_get_float("AI_TIMEOUT_SECONDS", 20.0),
+            ai_supports_json_mode=_get_choice(
+                "AI_SUPPORTS_JSON_MODE", "auto", ("auto", "true", "false")
+            ),
+            ai_supports_tools=_get_choice(
+                "AI_SUPPORTS_TOOLS", "auto", ("auto", "true", "false")
+            ),
+            allow_ui_ai_config=_get_bool("ALLOW_UI_AI_CONFIG", True),
+            allowed_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
+            static_dir=os.getenv("STATIC_DIR", "/app/static"),
+            tz=os.getenv("TZ", "UTC"),
+            custom_knowledge_path=os.getenv(
+                "CUSTOM_KNOWLEDGE_PATH", "/data/custom_knowledge.md"
+            ),
+        )
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        """Parse the comma-separated ALLOWED_ORIGINS env var into a list.
+
+        Returns:
+            List of trimmed, non-empty CORS origins.
+        """
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def effective_invite_code(self) -> str:
+        """Return the invite code, falling back to the legacy BETA_CODE.
+
+        Returns:
+            INVITE_CODE when set, otherwise BETA_CODE, otherwise "".
+        """
+        return self.invite_code or self.beta_code
+
+    @property
+    def effective_default_tier(self) -> Literal["free", "premium", "elite"]:
+        """Resolve the default tier assigned on registration.
+
+        Returns:
+            DEFAULT_USER_TIER when explicitly set; otherwise "elite" when rate
+            limits are off (self-hosted) and "free" when they are on (SaaS).
+        """
+        if self.default_user_tier:
+            return self.default_user_tier  # type: ignore[return-value]
+        return "elite" if not self.enable_rate_limits else "free"
+
+    def validate_startup(self) -> None:
+        """Validate settings required for a safe production start.
+
+        Raises:
+            RuntimeError: In production with AUTH_MODE=local when SECRET_KEY is
+                missing or shorter than 32 characters. In development (and
+                therefore in pytest, which runs with ENVIRONMENT=development) a
+                deterministic fallback key is applied with a warning instead so
+                local runs and the test suite keep working.
+        """
+        secret_ok = bool(self.secret_key) and len(self.secret_key) >= 32
+        if self.auth_mode != "local" or secret_ok:
+            return
+
+        if self.environment == "production":
+            logger.error(
+                "SECRET_KEY must be set to at least 32 characters in production "
+                'when AUTH_MODE=local. Generate one with: python -c '
+                '"import secrets; print(secrets.token_urlsafe(48))"'
+            )
+            raise RuntimeError(
+                "Invalid configuration: SECRET_KEY is required (>= 32 chars) in "
+                "production when AUTH_MODE=local."
+            )
+
+        self.secret_key = _DEV_FALLBACK_SECRET_KEY
+        logger.warning(
+            "SECRET_KEY is missing or too short; using a deterministic "
+            "development-only fallback. Never use this in production."
+        )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the cached Settings instance built from the environment.
+
+    Returns:
+        The process-wide Settings singleton.
+    """
+    settings = Settings.from_env()
+    settings.validate_startup()
+    return settings
+
+
+def reset_settings_cache() -> None:
+    """Invalidate the cached settings (used by tests after env changes)."""
+    get_settings.cache_clear()

@@ -1,0 +1,1009 @@
+---
+import "@fontsource-variable/inter";
+import { appVersion } from "../lib/version.mjs";
+import VersionBadge from "../components/VersionBadge.astro";
+
+const base = import.meta.env.BASE_URL;
+const url = (path: string) => `${base}${path.replace(/^\//, "")}`;
+const version = await appVersion();
+const repo = "https://github.com/juliendf/crosspilot";
+const siteUrl = Astro.site ?? "https://juliendf.github.io";
+
+const features = [
+  {
+    icon: "✦",
+    title: "AI Workout Generation",
+    body: "Personalized Hyrox and CrossFit sessions built around your fitness level, intensity, focus — race simulation, strength bias, compromised run, station pure or duo partner — and the equipment you actually have.",
+  },
+  {
+    icon: "◷",
+    title: "Smart Timer",
+    body: "The timer configures itself from the workout format: FOR_TIME, AMRAP, EMOM or TABATA. No fiddling with intervals while you are out of breath.",
+  },
+  {
+    icon: "✉",
+    title: "Coach H Chat",
+    body: "A streaming AI coach that knows your current workout. Adjust intensity, swap exercises for your equipment, get pacing strategies and movement standards — and it can rewrite the workout in place, mid-conversation.",
+  },
+  {
+    icon: "▤",
+    title: "Adaptive Training Plans",
+    body: "Multi-week plans whose sessions are generated on demand and adapted to your recent completed and skipped sessions, plus the difficulty you reported.",
+  },
+  {
+    icon: "⌘",
+    title: "Multi-Provider AI",
+    body: "Bring your own model: Gemini by default, or any OpenAI-compatible endpoint — OpenAI, OpenRouter, or a local Ollama or LM Studio. Your data goes only where you point it.",
+  },
+  {
+    icon: "▣",
+    title: "Single-Container Self-Hosting",
+    body: "One Docker image runs the FastAPI backend and the React app. SQLite by default, PostgreSQL optional. Your training data never leaves your hardware.",
+  },
+];
+
+const steps = [
+  {
+    title: "Get the files",
+    body: "Download docker-compose.yml, docker-compose.postgres.yml and .env.example, or clone the repository. Copy .env.example to .env.",
+  },
+  {
+    title: "Point it at a model",
+    body: "Add your Gemini API key, or set AI_PROVIDER=openai_compatible with AI_BASE_URL and AI_MODEL for Ollama, OpenRouter or OpenAI.",
+  },
+  {
+    title: "Run the Setup Wizard",
+    body: "docker compose up -d, open http://localhost:8000, and create the admin account through the First-Run Setup Wizard. Generate your first workout.",
+  },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CrossPilot — AI-powered Hyrox &amp; CrossFit hybrid training, self-hosted</title>
+    <meta
+      name="description"
+      content="Personalized hybrid training sessions, a smart timer, an AI coach and adaptive training plans — in a single Docker container, with your choice of AI backend. AGPL-3.0."
+    />
+    <link rel="icon" href={url("favicon.svg")} type="image/svg+xml" />
+    <link rel="canonical" href={url("")} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CrossPilot" />
+    <meta property="og:title" content="CrossPilot — AI-powered Hyrox &amp; CrossFit hybrid training, self-hosted" />
+    <meta
+      property="og:description"
+      content="AI workout generation, a smart timer, Coach H chat and adaptive training plans. One Docker container, your choice of model, your hardware."
+    />
+    <script
+      type="application/ld+json"
+      set:html={JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        name: "CrossPilot",
+        url: new URL(base, siteUrl).href,
+        downloadUrl: `${repo}/releases/latest`,
+        applicationCategory: "HealthApplication",
+        softwareVersion: version,
+        license: `${repo}/blob/main/LICENSE`,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      })}
+    />
+  </head>
+  <body>
+    <div class="page">
+      <header class="nav">
+        <a class="brand" href={url("")}>
+          <img src={url("favicon.svg")} alt="" width="26" height="26" />
+          <span>CrossPilot</span>
+        </a>
+        <nav class="nav-links" aria-label="Main">
+          <a href={url("start/why/")}>Docs</a>
+          <a class="nav-secondary" href={url("start/quickstart/")}>Quickstart</a>
+          <a class="nav-secondary" href={repo}>GitHub</a>
+          <VersionBadge version={version} href={`${repo}/releases/latest`} />
+          <a class="nav-cta" href={url("start/quickstart/")}>Get Started</a>
+        </nav>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">
+              <span class="eyebrow-plain">Self-hosted · Single container · v{version} · AGPL-3.0</span>
+            </p>
+            <h1>Hybrid training that adapts to you,<br /><span class="accent">on your own hardware.</span></h1>
+            <p class="lede">
+              CrossPilot generates personalized Hyrox and CrossFit sessions, paces them with a built-in smart
+              timer, coaches you through them in an interactive chat, and builds adaptive multi-week training
+              plans — with the AI backend of your choice, from a local Ollama model to Gemini.
+            </p>
+            <div class="actions">
+              <a class="btn primary" href={url("start/quickstart/")}>Get Started</a>
+              <a class="btn ghost" href={url("start/why/")}>Why CrossPilot</a>
+              <a class="btn ghost" href={repo}>GitHub</a>
+            </div>
+
+            <div class="hero-facts">
+              <div>
+                <strong>Bring your own model</strong>
+                <span>Gemini, OpenAI, OpenRouter, Ollama</span>
+              </div>
+              <div>
+                <strong>Your data, on your machine</strong>
+                <span>SQLite or PostgreSQL, behind your walls</span>
+              </div>
+              <div>
+                <strong>One container</strong>
+                <span>FastAPI + React, docker compose up -d</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-shot">
+            <div class="window">
+              <div class="window-bar"><span></span><span></span><span></span></div>
+              <pre class="window-code"><code><span class="cmt"># .env</span>
+SECRET_KEY=<span class="str">$(openssl rand -hex 32)</span>
+GEMINI_API_KEY=<span class="str">your-gemini-api-key</span>
+
+<span class="cmt"># one container, whole stack</span>
+<span class="cmd">docker compose up -d</span>
+<span class="cmt"># → http://localhost:8000</span></code></pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="story">
+          <div class="story-copy">
+            <p class="story-kicker">Why this exists</p>
+            <h2>Generic WODs don't train for a race.</h2>
+            <p>
+              Hybrid athletes juggle running, Hyrox stations and strength work. Random workouts from a whiteboard
+              do not build toward anything: they ignore your fitness level, your equipment, and whether you are
+              eight weeks out from a race or recovering from one.
+            </p>
+            <p>
+              CrossPilot treats training as a conversation. It plans the week, generates each session in context,
+              and the coach adjusts live — "swap the ski erg, I'm traveling" becomes a rewritten workout, not a
+              compromise.
+            </p>
+            <p>
+              And because every part of it is self-hosted, your training history, your profile and your AI budget
+              stay on hardware you control.
+            </p>
+            <a class="text-link" href={url("start/why/")}>Read the longer version →</a>
+          </div>
+          <aside class="story-aside">
+            <h3>Four decisions, made once</h3>
+            <ol>
+              <li>
+                <strong>Self-hosted by default.</strong> One Docker container, a ./data volume, no cloud
+                account. The hosted SaaS is optional, not the product.
+              </li>
+              <li>
+                <strong>Provider-agnostic AI.</strong> A dual-provider layer means Gemini today, a local model
+                tomorrow, without touching the app.
+              </li>
+              <li>
+                <strong>Context over templates.</strong> Sessions are generated from your plan, your feedback
+                and your recent completions — not picked from a list.
+              </li>
+              <li>
+                <strong>Open source.</strong> AGPL-3.0: free to self-host, and network services must share
+                their source.
+              </li>
+            </ol>
+          </aside>
+        </section>
+
+        <section class="features">
+          <h2>Everything a hybrid athlete needs</h2>
+          <div class="grid">
+            {
+              features.map((feature) => (
+                <article>
+                  <div class="feature-icon" aria-hidden="true">{feature.icon}</div>
+                  <h3>{feature.title}</h3>
+                  <p>{feature.body}</p>
+                </article>
+              ))
+            }
+          </div>
+        </section>
+
+        <section class="steps">
+          <h2>Three steps to your first workout</h2>
+          <ol>
+            {
+              steps.map((step, index) => (
+                <li>
+                  <span class="step-number">{String(index + 1).padStart(2, "0")}</span>
+                  <h3>{step.title}</h3>
+                  <p>{step.body}</p>
+                </li>
+              ))
+            }
+          </ol>
+          <a class="text-link" href={url("start/quickstart/")}>The full quickstart →</a>
+        </section>
+
+        <section class="privacy">
+          <div class="privacy-copy">
+            <h2>Self-hosted is the design, not a setting</h2>
+            <p>Everything persists to one directory:</p>
+            <p class="db-path">
+              <code>./data/ → /data/crosspilot.db</code>
+            </p>
+            <p>There is no telemetry and no account to create anywhere but your own instance.</p>
+            <ul>
+              <li>AI requests go only to the provider you configure — a local Ollama means nothing leaves the machine.</li>
+              <li>API keys and admin-managed settings live in your database, on your disk, encrypted at rest.</li>
+              <li>Single-user homelab mode (<code>AUTH_MODE=none</code>) skips login entirely on a LAN you trust.</li>
+            </ul>
+            <a class="text-link" href={url("self-hosting/docker/")}>Docker &amp; PostgreSQL guide →</a>
+          </div>
+          <div class="privacy-card">
+            <div class="card-line"><span>Backend</span><strong>FastAPI (Python 3.11)</strong></div>
+            <div class="card-line"><span>Frontend</span><strong>React 18 + Vite</strong></div>
+            <div class="card-line"><span>Database</span><strong>SQLite / PostgreSQL</strong></div>
+            <div class="card-line"><span>AI providers</span><strong>Gemini + OpenAI-compatible</strong></div>
+            <div class="card-line"><span>Telemetry</span><strong>None</strong></div>
+            <div class="card-line"><span>Licence</span><strong>AGPL-3.0</strong></div>
+          </div>
+        </section>
+
+        <section class="docs-teaser">
+          <h2>Read before you run it</h2>
+          <p class="docs-lede">
+            The guide is written against the shipped container, command by command. Start with the concepts,
+            deploy in three steps, then take your first workout.
+          </p>
+          <div class="doc-cards">
+            <a class="doc-card" href={url("start/why/")}>
+              <span class="doc-kicker">Concepts</span>
+              <h3>Why CrossPilot</h3>
+              <p>Hybrid training, self-hosting and the bring-your-own-model philosophy.</p>
+            </a>
+            <a class="doc-card" href={url("start/quickstart/")}>
+              <span class="doc-kicker">Setup</span>
+              <h3>Quickstart</h3>
+              <p>Docker Compose, .env, the Setup Wizard — running in minutes.</p>
+            </a>
+            <a class="doc-card" href={url("self-hosting/ai-providers/")}>
+              <span class="doc-kicker">Configure</span>
+              <h3>AI providers</h3>
+              <p>Gemini, OpenAI, OpenRouter, or a local Ollama on your own GPU.</p>
+            </a>
+            <a class="doc-card" href={url("reference/environment/")}>
+              <span class="doc-kicker">Reference</span>
+              <h3>Environment variables</h3>
+              <p>Every variable the container reads, with defaults and examples.</p>
+            </a>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <div class="footer-brand">
+          <img src={url("favicon.svg")} alt="" width="22" height="22" />
+          <span>CrossPilot</span>
+        </div>
+        <nav aria-label="Footer">
+          <a href={url("start/why/")}>Docs</a>
+          <a href={url("start/quickstart/")}>Quickstart</a>
+          <a href={repo}>GitHub</a>
+          <a href={`${repo}/blob/main/SECURITY.md`}>Security</a>
+          <a href={`${repo}/blob/main/LICENSE`}>AGPL-3.0</a>
+        </nav>
+        <p class="footer-note">
+          Train smart. An open-source project by
+          <a href="https://github.com/juliendf">Julien</a>.
+        </p>
+      </footer>
+    </div>
+  </body>
+</html>
+
+<style>
+  :root {
+    --bg: #09090b;
+    --bg-soft: #101012;
+    --panel: #18181b;
+    --line: #27272a;
+    --text: #fafafa;
+    --muted: #a1a1aa;
+    --accent: #eab308;
+    --accent-ink: #1c1602;
+    --radius: 16px;
+    --max: 1120px;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  .page {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(234, 179, 8, 0.1), transparent 70%),
+      radial-gradient(700px 420px at 90% 0%, rgba(245, 158, 11, 0.07), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page a {
+    color: inherit;
+  }
+
+  .nav {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 22px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    font-size: 17px;
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    font-size: 14.5px;
+    --version-color: var(--muted);
+    --version-hover: var(--text);
+  }
+
+  .nav-links a {
+    text-decoration: none;
+    color: var(--muted);
+    transition: color 0.15s ease;
+  }
+
+  .nav-links a:hover {
+    color: var(--text);
+  }
+
+  .nav-cta {
+    color: var(--accent-ink) !important;
+    background: var(--accent);
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  .nav-cta:hover {
+    filter: brightness(1.08);
+  }
+
+  main {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 48px;
+    align-items: center;
+    padding: 56px 0 24px;
+  }
+
+  .eyebrow {
+    margin: 0 0 18px;
+    font-size: 13px;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+  }
+
+  h1 {
+    margin: 0 0 20px;
+    font-size: clamp(32px, 3.4vw, 46px);
+    line-height: 1.1;
+    letter-spacing: -0.032em;
+    font-weight: 680;
+    text-wrap: balance;
+  }
+
+  h1 .accent {
+    color: var(--accent);
+  }
+
+  .lede {
+    margin: 0 0 26px;
+    font-size: 17.5px;
+    color: var(--muted);
+    max-width: 46ch;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 22px;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 15px;
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition: transform 0.12s ease, filter 0.12s ease, border-color 0.12s ease;
+  }
+
+  .btn:hover {
+    transform: translateY(-1px);
+  }
+
+  .btn.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .btn.ghost {
+    border-color: var(--line);
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .btn.ghost:hover {
+    border-color: #3f3f46;
+  }
+
+  .hero-facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    margin: 28px 0 22px;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .hero-facts div {
+    padding: 14px 16px 14px 0;
+    border-left: 1px solid var(--line);
+    padding-left: 16px;
+  }
+
+  .hero-facts div:first-child {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .hero-facts strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 620;
+    letter-spacing: -0.005em;
+    color: var(--text);
+    margin-bottom: 3px;
+  }
+
+  .hero-facts span {
+    display: block;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .hero-shot {
+    position: relative;
+  }
+
+  .window {
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 50px 100px -40px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+    overflow: hidden;
+    background: var(--bg-soft);
+    transform: perspective(1600px) rotateY(-4deg) rotateX(1deg);
+    transition: transform 0.4s ease;
+  }
+
+  .window:hover {
+    transform: none;
+  }
+
+  .window-bar {
+    display: flex;
+    gap: 6px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .window-bar span {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--line);
+  }
+
+  .window-bar span:first-child {
+    background: rgba(234, 179, 8, 0.55);
+  }
+
+  .window-code {
+    margin: 0;
+    padding: 20px 22px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13.5px;
+    line-height: 1.75;
+    color: var(--text);
+    overflow-x: auto;
+  }
+
+  .window-code .cmt {
+    color: var(--muted);
+  }
+
+  .window-code .str {
+    color: var(--accent);
+  }
+
+  .window-code .cmd {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .story {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 56px;
+    padding: 76px 0 12px;
+    border-top: 1px solid var(--line);
+    margin-top: 56px;
+  }
+
+  .story-kicker {
+    margin: 0 0 14px;
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .story-copy h2 {
+    margin-bottom: 20px;
+    text-wrap: balance;
+    font-size: clamp(24px, 2.6vw, 32px);
+    letter-spacing: -0.025em;
+    font-weight: 650;
+  }
+
+  .story-copy p {
+    color: var(--muted);
+    font-size: 15.5px;
+    margin: 0 0 16px;
+    max-width: 60ch;
+  }
+
+  .story-copy strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .story-aside {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(234, 179, 8, 0.05), rgba(255, 255, 255, 0.012));
+    padding: 26px 28px;
+    align-self: start;
+  }
+
+  .story-aside h3 {
+    margin: 0 0 16px;
+    font-size: 13px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .story-aside ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: decision;
+  }
+
+  .story-aside li {
+    counter-increment: decision;
+    position: relative;
+    padding: 0 0 16px 30px;
+    font-size: 14.5px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+
+  .story-aside li:last-child {
+    padding-bottom: 0;
+  }
+
+  .story-aside li::before {
+    content: counter(decision, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 1px;
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .story-aside strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .features {
+    padding: 84px 0 20px;
+  }
+
+  .features h2 {
+    font-size: clamp(24px, 2.6vw, 32px);
+    letter-spacing: -0.025em;
+    margin: 0 0 26px;
+    font-weight: 650;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  .grid article {
+    padding: 24px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
+  }
+
+  .feature-icon {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: rgba(234, 179, 8, 0.1);
+    color: var(--accent);
+    font-size: 16px;
+    margin-bottom: 16px;
+  }
+
+  .grid h3 {
+    margin: 0 0 8px;
+    font-size: 16.5px;
+    letter-spacing: -0.01em;
+    font-weight: 620;
+  }
+
+  .grid p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14.5px;
+  }
+
+  .steps {
+    padding: 72px 0 20px;
+  }
+
+  .steps h2 {
+    font-size: clamp(24px, 2.6vw, 32px);
+    letter-spacing: -0.025em;
+    margin: 0 0 26px;
+    font-weight: 650;
+  }
+
+  .steps ol {
+    list-style: none;
+    margin: 0 0 24px;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  .steps li {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+  }
+
+  .step-number {
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+    color: var(--accent);
+  }
+
+  .steps h3 {
+    margin: 8px 0 6px;
+    font-size: 17px;
+    font-weight: 620;
+  }
+
+  .steps p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14.5px;
+  }
+
+  .privacy {
+    margin: 84px 0 0;
+    padding: 40px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.008));
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 40px;
+    align-items: center;
+  }
+
+  .privacy h2 {
+    margin-bottom: 14px;
+    font-size: clamp(22px, 2.3vw, 28px);
+    letter-spacing: -0.025em;
+    font-weight: 650;
+  }
+
+  .privacy p {
+    color: var(--muted);
+    font-size: 15px;
+    margin: 0 0 16px;
+  }
+
+  .privacy code {
+    display: inline-block;
+    max-width: 100%;
+    font-size: 12.5px;
+    background: var(--bg-soft);
+    border: 1px solid var(--line);
+    padding: 3px 7px;
+    border-radius: 6px;
+    color: #fde68a;
+    overflow-wrap: anywhere;
+  }
+
+  .privacy .db-path {
+    margin: 0 0 14px;
+  }
+
+  .privacy ul {
+    margin: 0 0 18px;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+
+  .privacy li {
+    margin-bottom: 8px;
+  }
+
+  .page .text-link {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14.5px;
+    font-weight: 560;
+  }
+
+  .page .text-link:hover {
+    text-decoration: underline;
+  }
+
+  .privacy-card {
+    border: 1px solid var(--line);
+    background: var(--bg-soft);
+    border-radius: 14px;
+    padding: 8px 18px;
+  }
+
+  .card-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(39, 39, 42, 0.7);
+    font-size: 14px;
+  }
+
+  .card-line:last-child {
+    border-bottom: 0;
+  }
+
+  .card-line span {
+    color: var(--muted);
+  }
+
+  .card-line strong {
+    font-weight: 560;
+    color: var(--text);
+  }
+
+  .docs-teaser {
+    padding: 84px 0 40px;
+  }
+
+  .docs-teaser h2 {
+    font-size: clamp(24px, 2.6vw, 32px);
+    letter-spacing: -0.025em;
+    margin: 0 0 14px;
+    font-weight: 650;
+  }
+
+  .docs-lede {
+    color: var(--muted);
+    max-width: 62ch;
+    margin: 0 0 28px;
+  }
+
+  .doc-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .doc-card {
+    display: block;
+    text-decoration: none;
+    padding: 22px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--bg-soft);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .doc-card:hover {
+    border-color: rgba(234, 179, 8, 0.4);
+    transform: translateY(-2px);
+  }
+
+  .doc-kicker {
+    font-size: 11.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .doc-card h3 {
+    margin: 10px 0 6px;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+    font-weight: 620;
+  }
+
+  .doc-card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .footer {
+    max-width: var(--max);
+    margin: 40px auto 0;
+    padding: 28px 24px 48px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 18px 28px;
+  }
+
+  .footer-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 14.5px;
+  }
+
+  .footer nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    font-size: 13.5px;
+  }
+
+  .footer nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .footer nav a:hover {
+    color: var(--text);
+  }
+
+  .footer-note {
+    margin: 0 0 0 auto;
+    color: #71717a;
+    font-size: 13px;
+  }
+
+  .footer-note a {
+    color: var(--muted);
+  }
+
+  @media (max-width: 900px) {
+    .hero {
+      grid-template-columns: 1fr;
+      padding-top: 32px;
+    }
+
+    .hero-facts {
+      grid-template-columns: 1fr;
+      border-bottom: 0;
+    }
+
+    .hero-facts div {
+      border-left: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 12px 0;
+    }
+
+    .hero-facts div:last-child {
+      border-bottom: 0;
+    }
+
+    .grid,
+    .steps ol {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .story {
+      grid-template-columns: 1fr;
+      gap: 32px;
+      padding-top: 56px;
+    }
+
+    .privacy {
+      grid-template-columns: 1fr;
+      padding: 28px;
+    }
+
+    .doc-cards {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .nav-links .nav-secondary {
+      display: none;
+    }
+
+    .grid,
+    .steps ol,
+    .doc-cards {
+      grid-template-columns: 1fr;
+    }
+
+    .footer-note {
+      margin-left: 0;
+    }
+  }
+</style>

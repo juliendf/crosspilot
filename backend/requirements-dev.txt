@@ -1,0 +1,25 @@
+coverage==7.18.0
+    # via pytest-cov
+iniconfig==2.3.1
+    # via pytest
+packaging==26.4
+    # via pytest
+pluggy==1.7.0
+    # via
+    #   pytest
+    #   pytest-cov
+pygments==2.21.0
+    # via pytest
+pytest==9.2.0
+    # via
+    #   -r requirements-dev.in
+    #   pytest-asyncio
+    #   pytest-cov
+pytest-asyncio==1.5.0
+    # via -r requirements-dev.in
+pytest-cov==7.1.0
+    # via -r requirements-dev.in
+typing-extensions==4.16.0
+    # via
+    #   -c requirements.txt
+    #   pytest-asyncio

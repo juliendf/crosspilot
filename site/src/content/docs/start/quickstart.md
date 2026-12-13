@@ -1,0 +1,106 @@
+---
+title: Quickstart
+description: Run CrossPilot with Docker Compose in three steps — files, .env, Setup Wizard.
+---
+
+Prerequisites: Docker with the `docker compose` plugin, and `openssl` (to generate a secret key).
+
+## 1. Get the Compose files
+
+Either download just the three files you need:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/juliendf/crosspilot/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/juliendf/crosspilot/main/docker-compose.postgres.yml
+curl -fsSLO https://raw.githubusercontent.com/juliendf/crosspilot/main/.env.example
+cp .env.example .env
+```
+
+…or clone the whole repository:
+
+```bash
+git clone https://github.com/juliendf/crosspilot.git
+cd crosspilot
+cp .env.example .env
+```
+
+## 2. Configure `.env`
+
+Set a secret key and choose an AI provider — a Gemini API key, or any OpenAI-compatible endpoint:
+
+```bash
+# Required for auth (generate with: openssl rand -hex 32)
+SECRET_KEY=$(openssl rand -hex 32)
+
+# Option A — Gemini
+GEMINI_API_KEY=your-gemini-api-key
+
+# Option B — OpenAI-compatible (OpenAI, OpenRouter, Ollama, ...)
+#AI_PROVIDER=openai_compatible
+#AI_BASE_URL=http://host.docker.internal:11434/v1   # example: local Ollama
+#AI_MODEL=llama3.1
+#AI_API_KEY=                                        # optional (Ollama needs none)
+```
+
+`SECRET_KEY` must be at least 32 characters; the container refuses to start in production without it. See the [AI providers guide](/self-hosting/ai-providers/) for model choices and the [environment reference](/reference/environment/) for every variable.
+
+## 3. Run it
+
+```bash
+docker compose up -d
+```
+
+Then open <http://localhost:8000> and complete the **First-Run Setup Wizard** to create the admin account. The API docs are at <http://localhost:8000/docs>.
+
+The image runs as a non-root user (UID/GID 1000). On Linux, if the container cannot write to `./data`, fix the ownership once:
+
+```bash
+sudo chown -R 1000:1000 ./data
+```
+
+## Optional: PostgreSQL instead of SQLite
+
+The default `DATABASE_URL` uses a SQLite file persisted to `./data/`. To use PostgreSQL:
+
+```bash
+POSTGRES_PASSWORD=your-db-password docker compose \
+  -f docker-compose.yml -f docker-compose.postgres.yml up -d
+```
+
+The override spins up `postgres:16-alpine` and points `DATABASE_URL` at it automatically. See [Docker & PostgreSQL](/self-hosting/docker/).
+
+## Local test build (`crosspilot:local`)
+
+If you want to test the current `main` instead of the published image, build it locally and point compose at it:
+
+```bash
+git clone https://github.com/juliendf/crosspilot.git
+cd crosspilot
+docker build -t crosspilot:local .
+```
+
+Then edit `docker-compose.yml` (or create a `docker-compose.override.yml`) to replace the `image:` line:
+
+```yaml
+    image: crosspilot:local
+    # build: .   # or simply uncomment this line instead of tagging manually
+```
+
+and run `docker compose up -d` as above.
+
+## First-run Setup Wizard
+
+The first account created through the wizard becomes the **admin**. The wizard walks you through:
+
+1. Creating the admin account (email + password).
+2. Confirming the AI provider settings — you can also manage them later from the Admin Dashboard (`GET /api/config` exposes which features are enabled at runtime).
+
+After that: [generate your first workout](/start/first-workout/).
+
+## Verify
+
+```bash
+curl -s http://localhost:8000/readyz
+```
+
+returns `{"status":"ok"}` when the container is healthy. The container healthcheck uses the same endpoint.

@@ -1,0 +1,46 @@
+# ── Stage 1: Frontend build ────────────────────────────────────
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /frontend
+
+COPY frontend/package*.json ./
+RUN npm ci
+
+COPY frontend/ ./
+
+# Empty VITE_API_URL → the SPA calls relative /api/... served by the
+# same container. Nothing is baked at build time.
+ENV VITE_API_URL=""
+RUN npm run build
+
+# ── Stage 2: Backend + static SPA ──────────────────────────────
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY backend/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/ ./
+
+# Serve the built SPA from FastAPI (static_dir=/app/static in prod image)
+COPY --from=frontend-builder /frontend/dist /app/static
+
+RUN mkdir -p /data && python -m compileall -q .
+
+# Non-root runtime user (UID/GID 1000). For bind-mounted ./data volumes,
+# ensure the host directory is owned by UID 1000 (e.g. `chown -R 1000:1000 ./data`).
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app /data
+
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/readyz')"
+
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

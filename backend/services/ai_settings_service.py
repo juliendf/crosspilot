@@ -1,0 +1,620 @@
+"""DB-backed runtime AI settings (Phase 4).
+
+Resolution order (``get_effective_ai_config()``):
+
+1. ``app_settings["ai_config"]`` row — used when present AND
+   ``ALLOW_UI_AI_CONFIG`` is enabled (self-hosted default).
+2. Environment defaults (:class:`config.Settings`).
+
+The stored API key is encrypted at rest with a deterministic Fernet key
+derived from ``SECRET_KEY`` (SHA-256 -> urlsafe base64). Plaintext keys are
+never returned by any API response; only ``hasApiKey`` and a masked preview
+(e.g. ``"sk-...1234"``).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+
+from config import _DEV_FALLBACK_SECRET_KEY, get_settings
+from db.models import AppSetting
+from db.session import get_db_session
+from services.ai_client import AITimeoutError
+from services.providers.base import mask_api_key
+
+logger = logging.getLogger(__name__)
+
+AI_SETTINGS_KEY = "ai_config"
+
+Provider = Literal["gemini", "openai_compatible"]
+TriState = Literal["auto", "true", "false"]
+
+
+@dataclass
+class AiConfig:
+    """Fully resolved runtime AI configuration."""
+
+    provider: str
+    base_url: str
+    model: str
+    api_key: str
+    timeout_seconds: float
+    supports_json_mode: str
+    supports_tools: str
+    source: Literal["database", "env"]
+
+
+# ---------------------------------------------------------------------------
+# Encryption helpers
+# ---------------------------------------------------------------------------
+
+def _fernet() -> Fernet:
+    """Build a Fernet from the (validated) SECRET_KEY.
+
+    The key is deterministic so entries survive process restarts; the secret
+    key itself is required to be >= 32 chars in production (config module).
+    """
+    secret = get_settings().secret_key or _DEV_FALLBACK_SECRET_KEY
+    digest = hashlib.sha256(secret.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_api_key(api_key: str) -> str:
+    """Encrypt an API key for storage in ``app_settings``."""
+    return _fernet().encrypt(api_key.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_api_key(token: str) -> Optional[str]:
+    """Decrypt a stored API key; returns None when undecryptable.
+
+    An undecryptable entry (e.g. SECRET_KEY rotated) is treated as "no key
+    stored" so the operator is never locked out by a bad secret.
+    """
+    try:
+        return _fernet().decrypt(token.encode("utf-8")).decode("utf-8")
+    except (InvalidToken, ValueError, TypeError) as error:
+        logger.error("Could not decrypt stored AI API key (SECRET_KEY changed?): %s", error)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# DB row access
+# ---------------------------------------------------------------------------
+
+def _load_ai_settings_row() -> Optional[Dict[str, Any]]:
+    """Read the ``ai_config`` row, returning its value dict or None."""
+    try:
+        with get_db_session() as session:
+            row = session.get(AppSetting, AI_SETTINGS_KEY)
+            if row is None or not isinstance(row.value_json, dict):
+                return None
+            return dict(row.value_json)
+    except Exception as error:  # noqa: BLE001 - missing table must not kill requests
+        logger.warning("Could not load AI settings row: %s", error)
+        return None
+
+
+def _save_ai_settings_row(value: Dict[str, Any], updated_by: Optional[str]) -> None:
+    """Upsert the ``ai_config`` row."""
+    with get_db_session() as session:
+        row = session.get(AppSetting, AI_SETTINGS_KEY)
+        if row is None:
+            row = AppSetting(key=AI_SETTINGS_KEY)
+            session.add(row)
+        row.value_json = value
+        row.updated_at = datetime.now(timezone.utc)
+        row.updated_by = updated_by or None
+        session.commit()
+
+
+def _delete_ai_settings_row() -> None:
+    """Remove the ``ai_config`` row (falls back to env defaults)."""
+    with get_db_session() as session:
+        row = session.get(AppSetting, AI_SETTINGS_KEY)
+        if row is not None:
+            session.delete(row)
+            session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Effective config resolution
+# ---------------------------------------------------------------------------
+
+def _env_ai_config() -> AiConfig:
+    """Build the environment-default AiConfig."""
+    settings = get_settings()
+    provider = settings.ai_provider
+    if provider == "gemini":
+        api_key = settings.ai_api_key or settings.gemini_api_key
+        model = settings.ai_model or settings.gemini_model
+    else:
+        api_key = settings.ai_api_key or settings.openai_api_key
+        model = settings.ai_model
+    return AiConfig(
+        provider=provider,
+        base_url=settings.ai_base_url,
+        model=model,
+        api_key=api_key,
+        timeout_seconds=settings.ai_timeout_seconds,
+        supports_json_mode=settings.ai_supports_json_mode,
+        supports_tools=settings.ai_supports_tools,
+        source="env",
+    )
+
+
+def _db_field(value: Any) -> bool:
+    """Whether a stored field is present enough to override the env value."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
+
+
+def get_effective_ai_config() -> AiConfig:
+    """Resolve the active AI configuration (DB override over env defaults).
+
+    Returns:
+        AiConfig with ``source`` set to ``"database"`` or ``"env"``.
+    """
+    settings = get_settings()
+    config = _env_ai_config()
+    if not settings.allow_ui_ai_config:
+        return config
+
+    stored = _load_ai_settings_row()
+    if not stored:
+        return config
+
+    if _db_field(stored.get("provider")) and stored["provider"] in ("gemini", "openai_compatible"):
+        config.provider = stored["provider"]
+
+    # Provider switch changes which env fallbacks apply for key/model, so
+    # recompute env fallbacks against the (possibly DB-overridden) provider.
+    if config.provider != settings.ai_provider:
+        env_for_provider = _env_ai_config_for_provider(config.provider)
+        config.model = env_for_provider.model
+        config.api_key = env_for_provider.api_key
+
+    if _db_field(stored.get("baseUrl")):
+        config.base_url = stored["baseUrl"].strip()
+    if _db_field(stored.get("model")):
+        config.model = stored["model"].strip()
+    if _db_field(stored.get("timeoutSeconds")):
+        try:
+            timeout = float(stored["timeoutSeconds"])
+            if timeout > 0:
+                config.timeout_seconds = timeout
+        except (TypeError, ValueError):
+            logger.warning("Ignoring invalid stored timeoutSeconds: %r", stored.get("timeoutSeconds"))
+    for flag_name in ("supportsJsonMode", "supportsTools"):
+        value = stored.get(flag_name)
+        if value in ("auto", "true", "false"):
+            if flag_name == "supportsJsonMode":
+                config.supports_json_mode = value
+            else:
+                config.supports_tools = value
+
+    encrypted = stored.get("api_key_encrypted")
+    if isinstance(encrypted, str) and encrypted:
+        decrypted = decrypt_api_key(encrypted)
+        if decrypted:
+            config.api_key = decrypted
+
+    # An explicit "clear key" always wins over any env key: the operator
+    # asked for a blank-key setup and must not silently fall back.
+    if stored.get("api_key_cleared"):
+        config.api_key = ""
+
+    config.source = "database"
+    return config
+
+
+def _env_ai_config_for_provider(provider: str) -> AiConfig:
+    """Env defaults computed for a specific provider (ignores stored rows).
+
+    Strictly provider-specific: when the DB switches the provider, the other
+    provider's generic ``AI_API_KEY`` / ``AI_MODEL`` env values are never
+    copied across (that would leak a Gemini key to a third-party
+    OpenAI-compatible endpoint, or vice versa).
+    """
+    settings = get_settings()
+    if provider == "gemini":
+        return AiConfig(
+            provider=provider,
+            base_url="",
+            model=settings.gemini_model,
+            api_key=settings.gemini_api_key,
+            timeout_seconds=settings.ai_timeout_seconds,
+            supports_json_mode=settings.ai_supports_json_mode,
+            supports_tools=settings.ai_supports_tools,
+            source="env",
+        )
+    return AiConfig(
+        provider=provider,
+        base_url=settings.ai_base_url,
+        model="",
+        api_key=settings.openai_api_key,
+        timeout_seconds=settings.ai_timeout_seconds,
+        supports_json_mode=settings.ai_supports_json_mode,
+        supports_tools=settings.ai_supports_tools,
+        source="env",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Active provider cache
+# ---------------------------------------------------------------------------
+
+_active_provider_cache: Optional[tuple[tuple, Any]] = None
+
+
+def reset_active_ai_provider() -> None:
+    """Drop the cached provider so the next call rebuilds from settings."""
+    global _active_provider_cache
+    _active_provider_cache = None
+
+
+def _provider_cache_key(config: AiConfig) -> tuple:
+    """Fingerprint a config for provider instance caching.
+
+    The API key is hashed so rotating the key always produces a fresh
+    provider instance (never a stale cached client with the old key).
+    """
+    return (
+        config.provider,
+        config.base_url,
+        config.model,
+        hashlib.sha256((config.api_key or "").encode("utf-8")).hexdigest(),
+        config.timeout_seconds,
+        config.supports_json_mode,
+        config.supports_tools,
+    )
+
+
+def get_active_ai_provider():
+    """Build (or reuse) the provider instance for the effective config.
+
+    Returns:
+        A ``BaseAIProvider`` instance matching the active configuration.
+    """
+    global _active_provider_cache
+    config = get_effective_ai_config()
+    key = _provider_cache_key(config)
+    if _active_provider_cache is not None and _active_provider_cache[0] == key:
+        return _active_provider_cache[1]
+
+    if config.provider == "openai_compatible":
+        from services.providers.openai_compatible_provider import (
+            OpenAICompatibleProvider,
+        )
+
+        provider = OpenAICompatibleProvider(
+            base_url=config.base_url,
+            api_key=config.api_key,
+            model=config.model,
+            timeout_seconds=config.timeout_seconds,
+            supports_json_mode=config.supports_json_mode,
+            supports_tools=config.supports_tools,
+        )
+    else:
+        from services.providers.gemini_provider import GeminiProvider
+
+        provider = GeminiProvider(
+            api_key=config.api_key,
+            model=config.model,
+            timeout_seconds=config.timeout_seconds,
+        )
+    _active_provider_cache = (key, provider)
+    return provider
+
+
+# ---------------------------------------------------------------------------
+# Settings view / persistence
+# ---------------------------------------------------------------------------
+
+def get_ai_settings_view() -> Dict[str, Any]:
+    """Build the admin GET response payload (no plaintext secrets)."""
+    config = get_effective_ai_config()
+    has_key, preview = mask_api_key(config.api_key)
+    return {
+        "provider": config.provider,
+        "baseUrl": config.base_url,
+        "model": config.model,
+        "hasApiKey": has_key,
+        "apiKeyPreview": preview,
+        "timeoutSeconds": config.timeout_seconds,
+        "supportsJsonMode": config.supports_json_mode,
+        "supportsTools": config.supports_tools,
+        "source": config.source,
+        "editable": get_settings().allow_ui_ai_config,
+    }
+
+
+def validate_ai_settings_payload(
+    *,
+    provider: str,
+    base_url: str,
+    model: str,
+    timeout_seconds: float,
+    supports_json_mode: str,
+    supports_tools: str,
+) -> Optional[str]:
+    """Validate an admin AI-settings payload; returns an error message or None.
+
+    Args:
+        provider: ``gemini`` or ``openai_compatible``.
+        base_url: Base URL (only meaningful for ``openai_compatible``).
+        model: Model identifier (required for ``openai_compatible``).
+        timeout_seconds: Request timeout (> 0).
+        supports_json_mode / supports_tools: Tri-state flags.
+
+    Returns:
+        ``None`` when valid, otherwise a human-readable error message.
+    """
+    if provider not in ("gemini", "openai_compatible"):
+        return "provider must be 'gemini' or 'openai_compatible'."
+    if supports_json_mode not in ("auto", "true", "false"):
+        return "supportsJsonMode must be 'auto', 'true' or 'false'."
+    if supports_tools not in ("auto", "true", "false"):
+        return "supportsTools must be 'auto', 'true' or 'false'."
+    if timeout_seconds <= 0 or timeout_seconds > 600:
+        return "timeoutSeconds must be between 1 and 600."
+    if provider == "openai_compatible":
+        url = (base_url or "").strip()
+        if not (url.startswith("http://") or url.startswith("https://")):
+            return "baseUrl must start with http:// or https:// for openai_compatible."
+        if not (model or "").strip():
+            return "model is required for openai_compatible."
+    return None
+
+
+def save_ai_settings(payload: Dict[str, Any], admin_user_id: Optional[str]) -> Dict[str, Any]:
+    """Persist admin AI settings and refresh the provider cache.
+
+    Args:
+        payload: Dict with provider/baseUrl/model/apiKey/clearApiKey/
+            timeoutSeconds/supportsJsonMode/supportsTools.
+        admin_user_id: ID of the admin performing the change.
+
+    Returns:
+        The refreshed settings view (same shape as ``get_ai_settings_view``).
+
+    Raises:
+        ValueError: On an invalid payload.
+    """
+    error = validate_ai_settings_payload(
+        provider=payload.get("provider", ""),
+        base_url=payload.get("baseUrl", "") or "",
+        model=payload.get("model", "") or "",
+        timeout_seconds=float(payload.get("timeoutSeconds") or 0),
+        supports_json_mode=payload.get("supportsJsonMode", ""),
+        supports_tools=payload.get("supportsTools", ""),
+    )
+    if error:
+        raise ValueError(error)
+
+    stored = _load_ai_settings_row() or {}
+    stored["provider"] = payload["provider"]
+    stored["baseUrl"] = (payload.get("baseUrl") or "").strip()
+    stored["model"] = (payload.get("model") or "").strip()
+    stored["timeoutSeconds"] = float(payload["timeoutSeconds"])
+    stored["supportsJsonMode"] = payload["supportsJsonMode"]
+    stored["supportsTools"] = payload["supportsTools"]
+
+    api_key = payload.get("apiKey")
+    if payload.get("clearApiKey"):
+        stored.pop("api_key_encrypted", None)
+        # Remember the explicit clear so env fallback keys are also ignored
+        # at runtime until a new key is saved.
+        stored["api_key_cleared"] = True
+    elif isinstance(api_key, str) and api_key.strip():
+        stored["api_key_encrypted"] = encrypt_api_key(api_key.strip())
+        stored.pop("api_key_cleared", None)
+    # else: keep the existing encrypted key untouched.
+
+    _save_ai_settings_row(stored, admin_user_id)
+    reset_active_ai_provider()
+    return get_ai_settings_view()
+
+
+# ---------------------------------------------------------------------------
+# Connectivity test (admin "Test Connection")
+# ---------------------------------------------------------------------------
+
+async def test_ai_connection(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Run a minimal completion against the given (or stored) AI settings.
+
+    Nothing is persisted. When ``apiKey`` is omitted, the stored encrypted
+    key (if any) or the env key is used as fallback. ``clearApiKey: true``
+    tests WITHOUT any stored/env key (proving a blank-key setup fails fast).
+    Invalid payloads (bad provider, missing model/baseUrl for
+    ``openai_compatible``) fail cleanly without touching the network.
+
+    Args:
+        payload: Same shape as the save payload.
+
+    Returns:
+        ``{ok, latencyMs, model, error}``.
+    """
+    started = time.monotonic()
+    model = (payload.get("model") or "").strip()
+    provider = payload.get("provider", "gemini")
+
+    def _fail(message: str) -> Dict[str, Any]:
+        return {
+            "ok": False,
+            "latencyMs": int((time.monotonic() - started) * 1000),
+            "model": model,
+            "error": message,
+        }
+
+    if provider not in ("gemini", "openai_compatible"):
+        return _fail("provider must be 'gemini' or 'openai_compatible'.")
+
+    if provider == "openai_compatible":
+        base_url = (payload.get("baseUrl") or "").strip()
+        if not (base_url.startswith("http://") or base_url.startswith("https://")):
+            return _fail("baseUrl must start with http:// or https:// for openai_compatible.")
+        if not model:
+            return _fail("model is required for openai_compatible.")
+
+    # Resolve fallback key/model from the effective config when not supplied.
+    effective = get_effective_ai_config()
+    if payload.get("clearApiKey"):
+        # Explicit clear: test WITHOUT any stored/env key.
+        api_key = ""
+    elif payload.get("apiKey"):
+        api_key = str(payload["apiKey"]).strip()
+    else:
+        api_key = effective.api_key if effective.provider == provider else ""
+    timeout_seconds = min(float(payload.get("timeoutSeconds") or effective.timeout_seconds), 15.0)
+    if provider == "gemini" and not model:
+        model = effective.model if effective.provider == "gemini" else get_settings().gemini_model
+    if not model:
+        model = get_settings().gemini_model
+
+    try:
+        from services.providers.gemini_provider import GeminiProvider
+        from services.providers.openai_compatible_provider import (
+            OpenAICompatibleProvider,
+        )
+
+        if provider == "openai_compatible":
+            test_provider = OpenAICompatibleProvider(
+                base_url=base_url,
+                api_key=api_key,
+                model=model,
+                timeout_seconds=timeout_seconds,
+                supports_json_mode="false",
+                supports_tools="false",
+                retry_attempts=1,
+            )
+        else:
+            test_provider = GeminiProvider(
+                api_key=api_key,
+                model=model,
+                timeout_seconds=timeout_seconds,
+            )
+        await test_provider.health_ping(timeout_seconds=timeout_seconds)
+        latency_ms = int((time.monotonic() - started) * 1000)
+        return {"ok": True, "latencyMs": latency_ms, "model": model, "error": None}
+    except Exception as error:  # noqa: BLE001 - any failure is a failed test
+        latency_ms = int((time.monotonic() - started) * 1000)
+        logger.warning("AI connection test failed: %s", error)
+        message = str(error)
+        if isinstance(error, AITimeoutError):
+            message = "Connection timed out."
+        return {
+            "ok": False,
+            "latencyMs": latency_ms,
+            "model": model,
+            "error": message or error.__class__.__name__,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Model discovery (SetupWizard / Admin "Fetch models")
+# ---------------------------------------------------------------------------
+
+def _resolve_probe_api_key(payload: Dict[str, Any], provider: str) -> str:
+    """Resolve the API key for a non-persisted probe (test/model listing)."""
+    if payload.get("clearApiKey"):
+        return ""
+    if payload.get("apiKey"):
+        return str(payload["apiKey"]).strip()
+    effective = get_effective_ai_config()
+    return effective.api_key if effective.provider == provider else ""
+
+
+async def list_ai_models(
+    payload: Dict[str, Any],
+    *,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Dict[str, Any]:
+    """Query the selected provider for available chat/generation models.
+
+    Nothing is persisted. Returns ``{ok, models, error}``; errors never leak
+    the API key.
+    """
+    provider = payload.get("provider", "gemini")
+    if provider not in ("gemini", "openai_compatible"):
+        return {"ok": False, "models": [], "error": "provider must be 'gemini' or 'openai_compatible'."}
+
+    base_url = (payload.get("baseUrl") or "").strip().rstrip("/")
+    if provider == "openai_compatible" and not (
+        base_url.startswith("http://") or base_url.startswith("https://")
+    ):
+        return {
+            "ok": False,
+            "models": [],
+            "error": "baseUrl must start with http:// or https:// for openai_compatible.",
+        }
+
+    api_key = _resolve_probe_api_key(payload, provider)
+    if provider == "gemini" and not api_key:
+        return {"ok": False, "models": [], "error": "API key is required to list Gemini models."}
+
+    if provider == "openai_compatible":
+        url = f"{base_url}/models"
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    else:
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
+        headers = {"x-goog-api-key": api_key}
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0, connect=5.0),
+            transport=transport,
+        ) as client:
+            response = await client.get(url, headers=headers)
+    except httpx.TimeoutException:
+        return {"ok": False, "models": [], "error": "Timed out fetching models from provider."}
+    except httpx.HTTPError as error:
+        return {"ok": False, "models": [], "error": f"Connection failed: {type(error).__name__}"}
+
+    if response.status_code >= 400:
+        return {
+            "ok": False,
+            "models": [],
+            "error": f"Provider returned HTTP {response.status_code}.",
+        }
+
+    try:
+        body = response.json()
+    except ValueError:
+        return {"ok": False, "models": [], "error": "Provider returned malformed JSON."}
+
+    models: List[str] = []
+    if provider == "openai_compatible":
+        raw_items = body.get("data") if isinstance(body, dict) else None
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                    models.append(item["id"].strip())
+    else:
+        raw_items = body.get("models") if isinstance(body, dict) else None
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                methods = item.get("supportedGenerationMethods")
+                if isinstance(methods, list) and "generateContent" not in methods:
+                    continue
+                name = item.get("name")
+                if isinstance(name, str) and name.strip():
+                    clean_name = name.strip().removeprefix("models/")
+                    if clean_name:
+                        models.append(clean_name)
+
+    unique_sorted = sorted(set(models))
+    return {"ok": True, "models": unique_sorted, "error": None}
