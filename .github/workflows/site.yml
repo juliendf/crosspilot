@@ -66,7 +66,7 @@ jobs:
           SITE_BASE: ${{ vars.SITE_BASE || '/crosspilot' }}
 
       # A pull request builds and link-checks, then stops here.
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
