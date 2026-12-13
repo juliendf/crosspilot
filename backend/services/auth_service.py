@@ -31,7 +31,7 @@ from pwdlib import PasswordHash
 from sqlalchemy.exc import IntegrityError
 
 from config import get_settings
-from db.models import RefreshToken, User, utc_now
+from db.models import AppSetting, RefreshToken, User, utc_now
 from db.session import get_db_session
 from models.auth import AuthUser
 from models.user import UserRole, UserTier
@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 _password_hasher = PasswordHash.recommended()
 
 REFRESH_TOKEN_COOKIE = "cp_refresh_token"
+
+# Single-row marker in ``app_settings`` recording that the bootstrap-admin
+# slot (first registrant when ADMIN_EMAIL is not configured) has been used.
+BOOTSTRAP_ADMIN_SETTING_KEY = "bootstrap_admin_claimed"
 
 # Precomputed hash for the constant-time login path: when the account does
 # not exist, an equivalent Argon2id verification still runs so response
@@ -202,6 +206,41 @@ def increment_token_version(user_id: str) -> int:
         return user.token_version
 
 
+def _claim_bootstrap_admin(session) -> bool:
+    """Atomically claim the one-time bootstrap-admin slot.
+
+    Inserts a dedicated single-row marker in ``app_settings`` inside the
+    caller's transaction. The primary-key uniqueness makes the claim atomic
+    on both SQLite and PostgreSQL: concurrent registrations serialize on
+    the row insert and exactly one committed transaction wins, so parallel
+    signups (e.g. under ``asyncio.gather()``) can never produce more than
+    one bootstrap admin. The marker commits together with the user row, so
+    a rolled-back registration never burns the slot.
+
+    Args:
+        session: Active SQLAlchemy session sharing the registration
+            transaction.
+
+    Returns:
+        True when the caller won the claim, False when a concurrent
+        registration claimed the slot first.
+    """
+    try:
+        with session.begin_nested():
+            session.add(
+                AppSetting(
+                    key=BOOTSTRAP_ADMIN_SETTING_KEY,
+                    value_json={"claimedAt": utc_now().isoformat()},
+                )
+            )
+            session.flush()
+    except IntegrityError:
+        # Another concurrent registration claimed the slot first; the
+        # savepoint rollback keeps the outer transaction usable.
+        return False
+    return True
+
+
 def register_user(
     email: str,
     password: str,
@@ -209,6 +248,11 @@ def register_user(
     invite_code: Optional[str] = None,
 ) -> tuple[AuthUser, str]:
     """Register a new user account.
+
+    The duplicate-email check runs BEFORE the expensive Argon2id hash so
+    repeated registrations of an already-registered address cannot burn
+    CPU (DoS guard); the IntegrityError fallback still covers concurrent
+    duplicate-email races that pass the pre-check.
 
     Args:
         email: Email address (expected normalized/lowercase by the caller).
@@ -242,9 +286,9 @@ def register_user(
                 detail="Invalid invite code",
             )
 
-    hashed = hash_password(password)
-
     with get_db_session() as session:
+        # CPU-expensive hashing must never run for an already-registered
+        # email: check for duplicates first, inside the same transaction.
         existing = (
             session.query(User).filter(User.email == email).one_or_none()
         )
@@ -255,10 +299,18 @@ def register_user(
             )
 
         admin_email = settings.admin_email.strip().lower()
-        count = session.query(User).count()
-        is_first_user = count == 0
-        is_admin_email = bool(admin_email) and email == admin_email
-        role = (UserRole.ADMIN if (is_first_user or is_admin_email) else UserRole.USER).value
+        if admin_email:
+            # Explicit ADMIN_EMAIL: only that address is ever promoted; the
+            # first registrant stays a regular user.
+            is_admin = email == admin_email
+        else:
+            # Self-hosted Setup Wizard bootstrap: the first registrant
+            # becomes admin, guarded by the transactional marker claim so
+            # concurrent registrations yield at most one admin.
+            is_admin = _claim_bootstrap_admin(session)
+        role = (UserRole.ADMIN if is_admin else UserRole.USER).value
+
+        hashed = hash_password(password)
 
         user = User(
             id=uuid.uuid4().hex[:32],
