@@ -1,0 +1,80 @@
+---
+title: Environment variables
+description: Complete reference of every environment variable CrossPilot reads, matching backend/config.py.
+---
+
+All configuration comes from environment variables — the single source of truth is `backend/config.py`. Non-secret runtime flags are also exposed to the frontend via `GET /api/config`.
+
+Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.example` to `.env` to get started; `docker-compose.yml` loads it via `env_file`.
+
+## Core
+
+| Variable | Default | Description |
+|---|---|---|
+| `SECRET_KEY` | *(none)* | Required in production when `AUTH_MODE=local`. At least 32 characters; signs session tokens. Generate with `openssl rand -hex 32`. |
+| `ENVIRONMENT` | `production` | `development` or `production`. `development` applies a fallback `SECRET_KEY` with a warning (dev/tests only). |
+| `DATABASE_URL` | `sqlite:////data/crosspilot.db` | SQLAlchemy database URL. Use `postgresql+psycopg://...` for PostgreSQL (handled by `docker-compose.postgres.yml`). |
+| `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml` (compose-only; the container always listens on 8000). |
+| `TZ` | `UTC` | Container timezone — affects workout scheduling and week boundaries. |
+
+## Auth & access
+
+| Variable | Default | Description |
+|---|---|---|
+| `AUTH_MODE` | `local` | `local` = email/password accounts with JWT + refresh cookie. `none` = no login at all (single-user homelab; do not expose to the internet). |
+| `ALLOW_REGISTRATION` | `true` | Allow new sign-ups. |
+| `REQUIRE_INVITE_CODE` | `false` | Require an invite code at registration. |
+| `INVITE_CODE` | *(none)* | The invite code checked when `REQUIRE_INVITE_CODE=true`. Legacy `BETA_CODE` is still accepted as a fallback. |
+| `ADMIN_EMAIL` | *(none)* | Email promoted to admin on registration/login (unlocks `/api/admin` and the admin dashboard). |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
+| `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS behind a reverse proxy, so auth cookies are marked `Secure`. |
+
+## Rate limits & tiers
+
+| Variable | Default | Description |
+|---|---|---|
+| `ENABLE_RATE_LIMITS` | `false` | Enable weekly AI-generation quotas. Self-hosted default is off (unlimited). |
+| `DEFAULT_USER_TIER` | *(auto)* | `free`, `premium` or `elite`. Defaults to `elite` when rate limits are off, `free` when they are on. |
+
+## UI mode
+
+| Variable | Default | Description |
+|---|---|---|
+| `SHOW_LANDING_PAGE` | `false` | Show the hosted SaaS landing page. Keep `false` for a personal instance. |
+| `ALLOW_UI_AI_CONFIG` | `true` | Allow admins to edit AI provider settings from the admin dashboard. Set `false` to lock AI settings to environment variables. |
+
+## AI provider
+
+| Variable | Default | Description |
+|---|---|---|
+| `AI_PROVIDER` | `gemini` | `gemini` or `openai_compatible`. |
+| `GEMINI_API_KEY` | *(none)* | Required when `AI_PROVIDER=gemini`. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model id used when `AI_PROVIDER=gemini`. |
+| `AI_BASE_URL` | *(none)* | OpenAI-compatible base URL, e.g. `http://host.docker.internal:11434/v1` (Ollama), `https://openrouter.ai/api/v1` (OpenRouter). |
+| `AI_MODEL` | *(none)* | Model id for the OpenAI-compatible provider. |
+| `AI_API_KEY` | *(none)* | API key for the OpenAI-compatible provider (optional for local Ollama). |
+| `OPENAI_API_KEY` | *(none)* | Legacy alias read into settings; prefer `AI_API_KEY`. |
+| `AI_TIMEOUT_SECONDS` | `20` | Request timeout for AI calls. |
+| `AI_SUPPORTS_JSON_MODE` | `auto` | `auto`, `true` or `false`. Force `false` for endpoints that do not support structured/JSON output. |
+| `AI_SUPPORTS_TOOLS` | `auto` | `auto`, `true` or `false`. Controls tool calling (Coach H workout updates). Force `false` for endpoints without tool support. |
+| `CUSTOM_KNOWLEDGE_PATH` | `/data/custom_knowledge.md` | Optional markdown file (inside the persisted `/data` volume) appended to the AI system context. |
+
+## Serving (advanced)
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins (mostly relevant for frontend development). |
+| `STATIC_DIR` | `/app/static` | Directory containing the built frontend served by the backend container. |
+
+## Compose-only variables
+
+Used by the Docker Compose files rather than the app itself:
+
+| Variable | Default | Used by |
+|---|---|---|
+| `POSTGRES_PASSWORD` | *(required)* | `docker-compose.postgres.yml` — no default, set it on the command line or in `.env`. |
+| `POSTGRES_USER` | `crosspilot` | `docker-compose.postgres.yml`. |
+| `POSTGRES_DB` | `crosspilot` | `docker-compose.postgres.yml`. |
+
+See also: [Authentication & security](/self-hosting/auth-and-security/), [AI providers](/self-hosting/ai-providers/).

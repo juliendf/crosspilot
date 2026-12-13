@@ -1,0 +1,59 @@
+name: Feature Request
+description: Suggest an idea or improvement for CrossPilot
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please check existing issues (open and closed)
+        before submitting to avoid duplicates.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What problem are you trying to solve? What is missing or clunky today?
+      placeholder: "As a self-hoster, I would like..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed solution
+      description: What would you like to happen? Describe the behavior, not the implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative approaches you have considered.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of CrossPilot would this affect?
+      options:
+        - Workout generation
+        - Smart Timer
+        - Coach H chat
+        - Training plans
+        - Auth / access control (SSO, OIDC, proxy auth)
+        - Admin dashboard
+        - Docker / self-hosting
+        - Data export / backup
+        - UI / design
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: willingness
+    attributes:
+      label: Contribution
+      description: Contributions are welcome under the project's AGPL-3.0 license (see CONTRIBUTING.md).
+      options:
+        - label: I am willing to help implement this feature
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Links, screenshots, mockups or related issues.

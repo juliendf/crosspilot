@@ -1,0 +1,37 @@
+# Secrets — never bake into the image
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+frontend/.env*
+**/serviceAccountKey.json
+
+# VCS & tooling
+.git
+.gitignore
+.worktree
+
+# Local environments & deps
+venv
+frontend/node_modules
+frontend/dist
+
+# Tests & coverage
+backend/tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+htmlcov
+.coverage
+
+# Not needed in the image
+site
+data
+terraform
+planning
+docs
+opencode.json
+*.db
+*.sqlite*
+.DS_Store

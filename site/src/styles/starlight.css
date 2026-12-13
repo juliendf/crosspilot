@@ -1,0 +1,51 @@
+/* Starlight theme overrides: CrossPilot dark + gold, Inter everywhere. */
+
+:root {
+  --sl-font: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sl-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Dark theme: Starlight maps gray-1 -> lightest text, gray-6 -> darkest surface. */
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #f4f4f5;
+  --sl-color-gray-2: #d4d4d8;
+  --sl-color-gray-3: #a1a1aa;
+  --sl-color-gray-4: #52525b;
+  --sl-color-gray-5: #27272a;
+  --sl-color-gray-6: #18181b;
+  --sl-color-black: #09090b;
+
+  --sl-color-accent-low: #312203;
+  --sl-color-accent: #eab308;
+  --sl-color-accent-high: #fde68a;
+
+  --sl-color-text-accent: #facc15;
+  --sl-color-text-accent-visit: #fde68a;
+}
+
+:root[data-theme="light"] {
+  --sl-color-white: #18181b;
+  --sl-color-gray-1: #27272a;
+  --sl-color-gray-2: #3f3f46;
+  --sl-color-gray-3: #52525b;
+  --sl-color-gray-4: #71717a;
+  --sl-color-gray-5: #d4d4d8;
+  --sl-color-gray-6: #f4f4f5;
+  --sl-color-gray-7: #fafafa;
+  --sl-color-black: #ffffff;
+
+  --sl-color-accent-low: #fef3c7;
+  --sl-color-accent: #ca8a04;
+  --sl-color-accent-high: #422006;
+
+  --sl-color-text-accent: #a16207;
+  --sl-color-text-accent-visit: #854d0e;
+}
+
+/* Tables in this guide are dense; keep them readable rather than airy. */
+.sl-markdown-content table {
+  font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content :is(h2, h3) {
+  letter-spacing: -0.01em;
+}
