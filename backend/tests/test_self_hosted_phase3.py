@@ -110,41 +110,25 @@ class TestPreferredUnitsModel:
 # ---------------------------------------------------------------------------
 
 class TestUsersDualModeDefaults:
-    async def test_auto_profile_self_hosted_defaults(
+    async def test_missing_profile_rejected_without_auto_creation(
         self, client, mock_storage, mock_rate_limit_usage, self_hosted
     ):
-        """No profile + self-hosted: tier from settings, beta gate open."""
-        mock_storage.get_user_profile.side_effect = [{}, {}]
+        """No profile row (deleted account): 401, never auto-create."""
+        mock_storage.get_user_profile.return_value = {}
 
         resp = await client.get("/api/users/profile")
-        assert resp.status_code == 200
+        assert resp.status_code == 401
+        mock_storage.update_user_profile.assert_not_called()
 
-        created = mock_storage.update_user_profile.call_args.args[1]
-        assert created["tier"] == "elite"
-        assert created["beta_approved"] is True
-        assert created["role"] == "user"
-
-        data = resp.json()
-        assert data["tier"] == "elite"
-        assert data["beta_approved"] is True
-        assert data["usage"]["limit"] == -1
-
-    async def test_auto_profile_saas_defaults(
+    async def test_saas_missing_profile_rejected_without_auto_creation(
         self, client, mock_storage, mock_rate_limit_usage, saas_full
     ):
-        """No profile + SaaS profile: free tier, beta gate closed, limit 7."""
-        mock_storage.get_user_profile.side_effect = [{}, {}]
+        """Same contract under the SaaS profile (invite-gated mode)."""
+        mock_storage.get_user_profile.return_value = {}
 
         resp = await client.get("/api/users/profile")
-        assert resp.status_code == 200
-
-        created = mock_storage.update_user_profile.call_args.args[1]
-        assert created["tier"] == "free"
-        assert created["beta_approved"] is False
-
-        data = resp.json()
-        assert data["tier"] == "free"
-        assert data["usage"]["limit"] == 7
+        assert resp.status_code == 401
+        mock_storage.update_user_profile.assert_not_called()
 
     async def test_usage_limit_reports_unlimited_when_limits_off(
         self, client, mock_storage, mock_rate_limit_usage, self_hosted

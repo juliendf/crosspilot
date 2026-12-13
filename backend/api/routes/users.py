@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from api.middleware.auth import get_current_user_id
 from api.middleware.rate_limit import LIMITS, RateLimitUnavailable, get_user_usage, beta_code_limiter
 from config import get_settings
-from models.user import UserProfile, UserProfileUpdate, UserRole, UserTier
+from models.user import UserProfile, UserProfileUpdate, UserTier
 from services.storage_helpers import iso_to_local_date, local_today
 from services.storage_service import get_user_profile, update_user_profile, record_user_login
 
@@ -73,7 +73,13 @@ async def get_profile(
     user_id: str = Depends(get_current_user_id),
 ):
     """
-    Get the current user's profile. Creates a default profile if none exists.
+    Get the current user's profile.
+
+    Raises:
+        HTTPException: 401 when the signed identity has no user row (e.g. a
+            deleted account replaying an unexpired access token). The profile
+            is never auto-created: resurrecting the row from a stale token
+            would defeat the deleted-user token invalidation.
     """
     try:
         # Fetch profile document and weekly usage counter concurrently.
@@ -83,20 +89,12 @@ async def get_profile(
         )
 
         if not profile_data:
-            # Create default profile if not found. Defaults are dual-mode
-            # aware: self-hosted deployments open access (no invite gate,
-            # configurable default tier) while the SaaS profile keeps the
-            # free/beta-locked behaviour via env vars.
-            settings = get_settings()
-            default_profile = {
-                "name": "Athlete",
-                "fitness_level": "Intermediate",
-                "tier": settings.effective_default_tier,
-                "role": UserRole.USER.value,
-                "beta_approved": not settings.require_invite_code,
-            }
-            await asyncio.to_thread(update_user_profile, user_id, default_profile)
-            profile_data = default_profile
+            # The token was valid, so the identity was signed by this server —
+            # but the users row is gone. Never recreate it.
+            raise HTTPException(
+                status_code=401,
+                detail="User account no longer exists",
+            )
 
         # Defer login metrics to a background task, and skip if already recorded today.
         if not _already_logged_in_today(profile_data):
@@ -122,6 +120,9 @@ async def get_profile(
         }
 
         return UserProfile(**profile_data)
+    except HTTPException:
+        # Auth/identity failures must surface as-is, not as a 500.
+        raise
     except Exception as e:
         logger.exception("Error in get_profile for user %s", user_id)
         raise HTTPException(status_code=500, detail="Internal server error")
