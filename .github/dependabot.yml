@@ -38,7 +38,7 @@ updates:
       - dependency-name: react-markdown
         update-types:
           - version-update:semver-major
-      - dependency-name: firebase
+      - dependency-name: tailwindcss
         update-types:
           - version-update:semver-major
       - dependency-name: vite
@@ -47,6 +47,16 @@ updates:
       - dependency-name: eslint-plugin-react-hooks
         update-types:
           - version-update:semver-major
+
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: pip
     directory: /backend
@@ -62,6 +72,20 @@ updates:
     directory: /
     schedule:
       interval: monthly
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: python
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
+      - dependency-name: node
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
 
   - package-ecosystem: docker
     directory: /backend
