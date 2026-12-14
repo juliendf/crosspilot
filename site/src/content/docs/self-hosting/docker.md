@@ -45,6 +45,19 @@ sudo chown -R 1000:1000 ./data
 
 Symptom of the wrong owner: the container starts but fails on database writes, or Alembic migrations crash at boot. See [Troubleshooting](/reference/troubleshooting/#the-container-cannot-write-to-data).
 
+### Maintenance: retention cleanup (`cli prune`)
+
+The database keeps unbounded analytics, expired rate-limit windows, expired/revoked refresh tokens and legacy orphan shares unless they are pruned. The retention cleanup (issue #29) deletes them in bounded batches; run it on demand from the host (cron-friendly):
+
+```bash
+docker exec crosspilot python -m cli prune --dry-run   # report only, deletes nothing
+docker exec crosspilot python -m cli prune             # delete in batches
+# e.g. nightly at 03:30 (host crontab):
+# 30 3 * * * docker exec crosspilot python -m cli prune >> /var/log/crosspilot-prune.log 2>&1
+```
+
+Tune the windows with the `RETENTION_*` variables — see [Environment variables](/reference/environment/#data-retention-issue-29) and [Auth & security](/self-hosting/auth-and-security/#shared-workout-links). Alternatively, set `ENABLE_STARTUP_RETENTION_CLEANUP=true` to run one pass when the container boots (failures are logged and never block startup).
+
 ## Ports
 
 - Inside the container, uvicorn listens on `${PORT:-8000}` (the `Dockerfile` CMD), so `PORT=8000` in practice.

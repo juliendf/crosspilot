@@ -161,6 +161,20 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `STATIC_DIR` | `/app/static` | Directory containing the built frontend served by the backend container. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Uvicorn `--forwarded-allow-ips` (container CMD). Peers on this list may set `X-Forwarded-For`/`X-Forwarded-Proto`; `request.client` (used by IP-based registration rate limiting) is then rewritten from the header. Set it to your reverse-proxy IP or CIDR (e.g. `172.16.0.0/12`) when the proxy reaches the container over a Docker bridge network. |
 
+### Data retention (issue #29)
+
+Retention cleanup prunes expired/unbounded rows in bounded batches (run it on demand with `docker exec crosspilot python -m cli prune [--dry-run]`, e.g. from cron). `0` disables a rule (rows are kept forever).
+
+| Variable | Default | Description |
+|---|---|---|
+| `RETENTION_REFRESH_TOKENS_DAYS` | `7` | Delete refresh tokens expired or revoked for more than this many days. |
+| `RETENTION_RATE_LIMIT_WINDOWS_DAYS` | `7` | Delete rate-limit windows whose `window_end` is older than this. |
+| `RETENTION_REGENERATION_EVENTS_DAYS` | `90` | Delete generation/regeneration analytics events older than this. |
+| `RETENTION_LEGACY_SHARES_DAYS` | `90` | Delete legacy orphan shares (`owner_id IS NULL`, created before ownership was recorded) older than this. |
+| `RETENTION_SHARED_WORKOUTS_DAYS` | `0` | Optional TTL for **owned** shares. `0` (default) keeps owned shares forever. |
+| `RETENTION_BATCH_SIZE` | `500` | Rows per DELETE batch (cleanup never issues a single unbounded `DELETE`). |
+| `ENABLE_STARTUP_RETENTION_CLEANUP` | `false` | Run one retention-cleanup pass at application startup (after migrations). Failures are logged and ignored; prefer the `cli prune` command on cron for large databases. |
+
 ## Reverse Proxy (HTTPS + SSE)
 
 CrossPilot streams AI responses over Server-Sent Events (`/api/chat/message` and `/api/workouts/generate/stream`). **Buffering must be disabled** on the proxy or responses will appear frozen until completion.

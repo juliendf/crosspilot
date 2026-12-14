@@ -9,6 +9,9 @@ Run inside the container (no SMTP required):
 omitted, hashes it with Argon2id, updates ``users.password_hash`` and
 revokes every active refresh token for that account.
 ``promote-admin`` grants the admin role and beta approval.
+``prune`` runs the retention cleanup (issue #29) on demand: expired/revoked
+refresh tokens, expired rate-limit windows, old regeneration events and
+legacy orphan shared workouts, in bounded batches.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import argparse
 import secrets
 import string
 import sys
+from typing import Optional
 
 from db.session import get_db_session
 from db.models import User
@@ -79,6 +83,23 @@ def cmd_promote_admin(email: str) -> int:
     return 0
 
 
+def cmd_prune(dry_run: bool, batch_size: Optional[int]) -> int:
+    """Run the retention cleanup (issue #29) and print per-table counts."""
+    from services.retention_service import run_retention_cleanup
+
+    try:
+        report = run_retention_cleanup(batch_size=batch_size, dry_run=dry_run)
+    except Exception as exc:
+        print(f"Error: retention cleanup failed: {exc}", file=sys.stderr)
+        return 1
+    label = "would delete (dry run)" if dry_run else "deleted"
+    for table, count in report.as_dict().items():
+        print(f"{table}: {label} {count}")
+    if report.disabled_rules:
+        print(f"Rules kept forever (days=0): {', '.join(report.disabled_rules)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``python -m cli``."""
     parser = argparse.ArgumentParser(prog="cli", description="CrossPilot user management")
@@ -91,6 +112,23 @@ def main(argv: list[str] | None = None) -> int:
     p_promote = sub.add_parser("promote-admin", help="Grant the admin role to an account")
     p_promote.add_argument("email")
 
+    p_prune = sub.add_parser(
+        "prune",
+        aliases=["cleanup-retention"],
+        help="Run the retention cleanup (expired tokens, windows, events, legacy shares)",
+    )
+    p_prune.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report the rows that would be deleted without deleting anything",
+    )
+    p_prune.add_argument(
+        "--batch-size",
+        type=int,
+        default=None,
+        help="Rows per DELETE batch (overrides RETENTION_BATCH_SIZE)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "reset-password":
@@ -100,6 +138,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_reset_password(args.email, args.password)
     if args.command == "promote-admin":
         return cmd_promote_admin(args.email)
+    if args.command in ("prune", "cleanup-retention"):
+        if args.batch_size is not None and args.batch_size < 1:
+            print("Error: --batch-size must be >= 1.", file=sys.stderr)
+            return 1
+        return cmd_prune(dry_run=args.dry_run, batch_size=args.batch_size)
     return 2
 
 

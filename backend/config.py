@@ -189,6 +189,21 @@ class Settings(BaseModel):
     ai_supports_tools: Literal["auto", "true", "false"] = "auto"
     allow_ui_ai_config: bool = True
 
+    # --- Data retention (issue #29) ---
+    # Days after which cleanup deletes expired/revoked rows. 0 disables the
+    # rule (rows are kept forever). `retention_shared_workouts_days` applies
+    # to *owned* shares only (0 = keep owned shares, the self-hosted default);
+    # legacy orphan shares always follow `retention_legacy_shares_days`.
+    retention_refresh_tokens_days: int = 7
+    retention_rate_limit_windows_days: int = 7
+    retention_regeneration_events_days: int = 90
+    retention_legacy_shares_days: int = 90
+    retention_shared_workouts_days: int = 0
+    retention_batch_size: int = 500
+    # Off by default: startup is the wrong place for a potentially long
+    # cleanup on a busy database. Run `python -m cli prune` from cron instead.
+    enable_startup_retention_cleanup: bool = False
+
     # --- Serving / misc ---
     allowed_origins: str = "http://localhost:5173"
     public_base_url: Optional[str] = None
@@ -253,6 +268,25 @@ class Settings(BaseModel):
                 "AI_SUPPORTS_TOOLS", "auto", ("auto", "true", "false")
             ),
             allow_ui_ai_config=_get_bool("ALLOW_UI_AI_CONFIG", True),
+            retention_refresh_tokens_days=_get_int(
+                "RETENTION_REFRESH_TOKENS_DAYS", 7
+            ),
+            retention_rate_limit_windows_days=_get_int(
+                "RETENTION_RATE_LIMIT_WINDOWS_DAYS", 7
+            ),
+            retention_regeneration_events_days=_get_int(
+                "RETENTION_REGENERATION_EVENTS_DAYS", 90
+            ),
+            retention_legacy_shares_days=_get_int(
+                "RETENTION_LEGACY_SHARES_DAYS", 90
+            ),
+            retention_shared_workouts_days=_get_int(
+                "RETENTION_SHARED_WORKOUTS_DAYS", 0
+            ),
+            retention_batch_size=_get_int("RETENTION_BATCH_SIZE", 500),
+            enable_startup_retention_cleanup=_get_bool(
+                "ENABLE_STARTUP_RETENTION_CLEANUP", False
+            ),
             allowed_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
             public_base_url=_get_public_base_url(os.getenv("PUBLIC_BASE_URL", "")),
             static_dir=os.getenv("STATIC_DIR", "/app/static"),
@@ -262,6 +296,7 @@ class Settings(BaseModel):
             ),
         )
         settings._validate_allowed_origins()
+        settings._validate_retention()
         return settings
 
     def _validate_allowed_origins(self) -> None:
@@ -281,6 +316,35 @@ class Settings(BaseModel):
             raise ValueError(
                 "ALLOWED_ORIGINS must not contain '*' in production. List "
                 "explicit origins, e.g. ALLOWED_ORIGINS=https://crosspilot.example.com"
+            )
+
+    def _validate_retention(self) -> None:
+        """Reject nonsensical retention settings.
+
+        A negative ``RETENTION_*_DAYS`` would silently disable a rule (rows
+        grow unbounded) and ``RETENTION_BATCH_SIZE < 1`` would abort every
+        cleanup pass, so both are rejected at startup with a clear message.
+
+        Raises:
+            ValueError: When a retention day window is negative or the batch
+                size is not a positive integer.
+        """
+        for field_name in (
+            "retention_refresh_tokens_days",
+            "retention_rate_limit_windows_days",
+            "retention_regeneration_events_days",
+            "retention_legacy_shares_days",
+            "retention_shared_workouts_days",
+        ):
+            if getattr(self, field_name) < 0:
+                raise ValueError(
+                    f"{field_name} must be >= 0 (0 disables the rule), got "
+                    f"{getattr(self, field_name)}"
+                )
+        if self.retention_batch_size < 1:
+            raise ValueError(
+                "RETENTION_BATCH_SIZE must be >= 1, got "
+                f"{self.retention_batch_size}"
             )
 
     @property

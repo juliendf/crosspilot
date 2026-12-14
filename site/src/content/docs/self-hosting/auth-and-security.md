@@ -94,15 +94,21 @@ docker exec crosspilot python -m cli promote-admin <email>
 
 Public share links (`/api/workouts/shared/{share_id}`) are readable without authentication. The share row records the creator internally (`shared_workouts.owner_id`) so the creator can delete the link (`DELETE /api/workouts/share/{share_id}`) and so deleting an account purges that account's shares. The owner identifier is never exposed by the public read path.
 
-**Retention policy for legacy shares (created before ownership was recorded):** legacy rows have `owner_id = NULL`. They cannot be claimed or deleted by anyone and are kept for **90 days** from creation, after which they should be removed. Automated periodic retention cleanup is tracked in issue #29; until it ships, self-hosters can clean up manually:
+**Retention policy for legacy shares (created before ownership was recorded):** legacy rows have `owner_id = NULL`. They cannot be claimed or deleted by anyone and are removed automatically after **90 days** from creation (`RETENTION_LEGACY_SHARES_DAYS=90`, default on).
 
-```sql
-DELETE FROM shared_workouts
-WHERE owner_id IS NULL
-  AND created_at < datetime('now', '-90 days');
+Automated cleanup (issue #29) prunes legacy orphan shares plus other unbounded/expired rows — expired or revoked refresh tokens (`RETENTION_REFRESH_TOKENS_DAYS=7`), expired rate-limit windows (`RETENTION_RATE_LIMIT_WINDOWS_DAYS=7`) and old generation analytics events (`RETENTION_REGENERATION_EVENTS_DAYS=90`) — in bounded batches. Owned shares are kept by default; set `RETENTION_SHARED_WORKOUTS_DAYS` to a positive number of days to give them a TTL too.
+
+Run the cleanup on demand (cron-friendly) or let it run once at startup:
+
+```bash
+# On demand: report what would be deleted, then delete it
+docker exec crosspilot python -m cli prune --dry-run
+docker exec crosspilot python -m cli prune
+
+# Or run one pass at application startup (ENABLE_STARTUP_RETENTION_CLEANUP=true in .env)
 ```
 
-(For PostgreSQL, use `created_at < now() - interval '90 days'`.)
+`0` disables any rule (rows are kept forever); see the full list in [Environment variables](/reference/environment/#data-retention-issue-29).
 
 ## Practical hardening
 
