@@ -54,10 +54,27 @@ COOKIE_SECURE=true
 
 so auth cookies are marked `Secure`. The app also reads `X-Forwarded-Proto` (the container starts uvicorn with `--proxy-headers`), so requests arriving over TLS are reported correctly.
 
+## Trusted proxies (FORWARDED_ALLOW_IPS)
+
+The container starts uvicorn with `--proxy-headers` and `--forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"`. Only peers on that list are trusted to set forwarding headers; for trusted peers, uvicorn rewrites `request.client` from `X-Forwarded-For`/`X-Real-IP`, which is what the IP-based registration rate limiter keys on. Untrusted peers keep their real transport address, so a client cannot spoof `X-Forwarded-For` to evade the limiter.
+
+- **Proxy on the host** (Caddy/Nginx installed on the host, `proxy_pass http://127.0.0.1:8000`): the default `127.0.0.1,::1` already works.
+- **Proxy as a container on the same Docker network** (Traefik, Caddy or Nginx in compose): the container sees the proxy's bridge IP, not loopback. Set the proxy's IP or network CIDR in `.env` and restart:
+
+```bash
+# Static proxy IP, or the compose network subnet:
+FORWARDED_ALLOW_IPS=172.18.0.5
+# or trust the whole private bridge range:
+FORWARDED_ALLOW_IPS=172.16.0.0/12
+```
+
+Then verify the trust chain: `docker compose exec crosspilot sh -c 'ps aux | grep forwarded-allow-ips'` shows the effective value. Never set it to `*` — that reinstates header spoofing for every direct client.
+
 ## Checklist
 
 1. Proxy listens on 443, forwards to `localhost:8000` (or the container address).
 2. SSE unbuffered: `flush_interval -1` (Caddy) or `proxy_buffering off` (Nginx).
 3. `X-Forwarded-Proto` forwarded.
-4. `COOKIE_SECURE=true` in `.env`.
-5. `curl -s https://crosspilot.example.com/readyz` returns `{"status":"ready","checks":{"api":"healthy","database":"healthy"}}` (HTTP 503 `{"status":"not_ready",...}` if the database is unreachable). `GET /healthz` (and the legacy `GET /health` alias) returns a lightweight `{"status":"healthy","commit_sha":"..."}` liveness payload.
+4. `FORWARDED_ALLOW_IPS` in `.env` matches how the proxy reaches the container (default `127.0.0.1,::1` covers a host-installed proxy; container proxies need their IP or CIDR — see [Trusted proxies](#trusted-proxies-forwarded_allow_ips)).
+5. `COOKIE_SECURE=true` in `.env`.
+6. `curl -s https://crosspilot.example.com/readyz` returns `{"status":"ready","checks":{"api":"healthy","database":"healthy"}}` (HTTP 503 `{"status":"not_ready",...}` if the database is unreachable). `GET /healthz` (and the legacy `GET /health` alias) returns a lightweight `{"status":"healthy","commit_sha":"..."}` liveness payload.

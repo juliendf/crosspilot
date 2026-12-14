@@ -176,6 +176,42 @@ class TestSaaSOverrides:
                 get_settings()
 
 
+class TestWildcardOriginsProductionGuard:
+    """ALLOWED_ORIGINS='*' is rejected in production, allowed in development."""
+
+    def test_production_wildcard_raises_at_config_load(self):
+        """get_settings() raises ValueError when ALLOWED_ORIGINS='*' in production."""
+        with configure_env(ENVIRONMENT="production", ALLOWED_ORIGINS="*"):
+            with pytest.raises(ValueError, match="ALLOWED_ORIGINS"):
+                get_settings()
+
+    def test_production_mixed_wildcard_raises(self):
+        """'*' as one entry among several origins is also rejected in production."""
+        with configure_env(
+            ENVIRONMENT="production",
+            ALLOWED_ORIGINS="https://crosspilot.app, *",
+        ):
+            with pytest.raises(ValueError, match="ALLOWED_ORIGINS"):
+                Settings.from_env()
+
+    def test_development_wildcard_allowed(self):
+        """Development (and pytest) keeps the wildcard for local tooling."""
+        settings = fresh_settings(ENVIRONMENT="development", ALLOWED_ORIGINS="*")
+        assert settings.allowed_origins_list == ["*"]
+
+    def test_production_explicit_origins_pass(self):
+        """Explicit origins validate cleanly in production."""
+        settings = fresh_settings(
+            ENVIRONMENT="production",
+            SECRET_KEY="x" * 32,
+            ALLOWED_ORIGINS="https://crosspilot.app,https://www.crosspilot.app",
+        )
+        assert settings.allowed_origins_list == [
+            "https://crosspilot.app",
+            "https://www.crosspilot.app",
+        ]
+
+
 class TestValidateStartup:
     """Production guard and dev fallback for SECRET_KEY."""
 

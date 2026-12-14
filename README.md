@@ -141,8 +141,9 @@ All configuration comes from environment variables (see `backend/config.py`). No
 
 | Variable | Default | Description |
 |---|---|---|
-| `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins (mostly relevant for frontend development). |
+| `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins (mostly relevant for frontend development). A wildcard `*` is rejected at startup in production. |
 | `STATIC_DIR` | `/app/static` | Directory containing the built frontend served by the backend container. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Uvicorn `--forwarded-allow-ips` (container CMD). Peers on this list may set `X-Forwarded-For`/`X-Forwarded-Proto`; `request.client` (used by IP-based registration rate limiting) is then rewritten from the header. Set it to your reverse-proxy IP or CIDR (e.g. `172.16.0.0/12`) when the proxy reaches the container over a Docker bridge network. |
 
 ## Reverse Proxy (HTTPS + SSE)
 

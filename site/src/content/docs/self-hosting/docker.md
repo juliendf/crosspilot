@@ -26,6 +26,8 @@ services:
 
 On start, the container CMD runs `alembic upgrade head` (schema migrations) and then starts uvicorn; independently, the FastAPI lifespan also calls `run_migrations()` when `AUTO_MIGRATE=true` (the default). The healthcheck polls `/readyz` inside the container.
 
+uvicorn is started with `--proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"`. Loopback proxies are trusted by default; a reverse proxy running as another container (Traefik, Caddy, Nginx) must be added to `FORWARDED_ALLOW_IPS` in `.env` (its IP or the compose network CIDR) so its `X-Forwarded-For`/`X-Forwarded-Proto` headers are honored by the IP-based rate limiting and the HTTPS-aware cookie logic. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/#trusted-proxies-forwarded_allow_ips).
+
 ## The `./data` volume
 
 Everything persistent lives in `/data` inside the container, bind-mounted to `./data` on the host:
