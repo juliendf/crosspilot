@@ -1508,6 +1508,29 @@ class TestNormalizeWorkoutPayload:
         )
         assert normalized["timerConfig"] == {"type": "FOR_TIME"}
 
+    def test_zero_or_negative_timer_fields_coerced_to_none(self):
+        from models.workout import GeneratedWorkout
+
+        raw = {
+            "title": "Functional Engine Builder AMRAP",
+            "markdownContent": "## Main\n- Row 500m",
+            "timerConfig": {
+                "type": "AMRAP",
+                "durationMinutes": 20,
+                "intervalSeconds": 0,
+                "rounds": 0,
+                "restSeconds": 0,
+                "transitionSeconds": -5,
+            },
+        }
+        normalized = gemini_service._normalize_workout_payload(raw)
+        workout = GeneratedWorkout(**normalized)
+        assert workout.timerConfig.durationMinutes == 20
+        assert workout.timerConfig.intervalSeconds is None
+        assert workout.timerConfig.rounds is None
+        assert workout.timerConfig.restSeconds == 0
+        assert workout.timerConfig.transitionSeconds is None
+
     @pytest.mark.asyncio
     async def test_invalid_payload_error_message_is_provider_agnostic(self):
         from services.ai_client import AIInvalidResponseError

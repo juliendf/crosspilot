@@ -1032,6 +1032,8 @@ _TIMER_INT_FIELDS = (
     "transitionSeconds",
     "rounds",
 )
+# Schema requires >= 1 for these fields; LLMs often emit 0 to mean "not applicable".
+_POSITIVE_TIMER_INT_FIELDS = frozenset({"durationMinutes", "intervalSeconds", "rounds"})
 
 
 def _coerce_text_field(val: object) -> Optional[str]:
@@ -1083,9 +1085,14 @@ def _normalize_workout_payload(data: dict) -> dict:
             timer[field] = None
             continue
         try:
-            timer[field] = int(round(float(raw_val)))
+            coerced = int(round(float(raw_val)))
         except (TypeError, ValueError):
             timer[field] = None
+            continue
+        if field in _POSITIVE_TIMER_INT_FIELDS:
+            timer[field] = coerced if coerced >= 1 else None
+        else:
+            timer[field] = coerced if coerced >= 0 else None
 
     normalized["timerConfig"] = timer
     return normalized
