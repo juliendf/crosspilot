@@ -5,7 +5,7 @@ description: make dev, the Vite /api proxy, pytest with a 90% coverage floor, fr
 
 ## Prerequisites
 
-Python 3.11+, Node.js 18+, Docker.
+Python 3.11+, Node.js 24 LTS+, Docker.
 
 ## Hot-reload stack
 

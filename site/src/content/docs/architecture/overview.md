@@ -7,7 +7,7 @@ description: Single-container FastAPI + React SPA, SQLAlchemy 2.0 + Alembic, dua
 
 The root `Dockerfile` is a two-stage build:
 
-1. **Frontend stage** — `node:20-alpine` runs `npm ci && npm run build` on the React 18 + TypeScript + Vite app with an empty `VITE_API_URL`, so the SPA calls relative `/api/...` paths served by the same origin.
+1. **Frontend stage** — `node:24-alpine` runs `npm ci && npm run build` on the React 18 + TypeScript + Vite app with an empty `VITE_API_URL`, so the SPA calls relative `/api/...` paths served by the same origin.
 2. **Runtime stage** — `python:3.11-slim` installs backend requirements, copies `backend/` and the built SPA to `/app/static`, and runs uvicorn as non-root user `appuser` (UID/GID 1000).
 
 The FastAPI app serves the SPA statically and exposes the JSON API under `/api/`. One process, one port, one healthcheck on `/readyz`.

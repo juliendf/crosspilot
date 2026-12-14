@@ -8,7 +8,7 @@ By contributing, you agree that your contributions will be licensed under the AG
 
 ## Local Development Setup
 
-Prerequisites: Python 3.11+, Node.js 18+, Docker (with the `docker compose` plugin), GNU `make`.
+Prerequisites: Python 3.11+, Node.js 24 LTS+, Docker (with the `docker compose` plugin), GNU `make`.
 
 Environment files: the self-hosted stack (`docker-compose.yml`) loads the root **`.env`** (copy `.env.example`). The dev stack (`docker-compose.dev.yml`) sets `ENVIRONMENT=development` and a SQLite `DATABASE_URL` inline and loads optional overrides from **`backend/.env`** — put dev-only secrets such as `GEMINI_API_KEY` there, not in the root `.env`.
 
