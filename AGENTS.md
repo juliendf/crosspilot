@@ -87,8 +87,9 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 | POST | `/api/workouts/save` | Save to the user's library |
 | GET | `/api/workouts/history` | Saved workouts for the caller |
 | GET/DELETE | `/api/workouts/{id}` | Read/delete a workout (owner-only) |
-| POST | `/api/workouts/share` | Create a shareable link (absolute `shareUrl` when `PUBLIC_BASE_URL` is set, relative `/shared/{id}` otherwise) |
-| GET | `/api/workouts/shared/{share_id}` | Public share read |
+| POST | `/api/workouts/share` | Create a shareable link (records the owner, never exposed publicly; absolute `shareUrl` when `PUBLIC_BASE_URL` is set, relative `/shared/{id}` otherwise) |
+| DELETE | `/api/workouts/share/{share_id}` | Delete a shared workout owned by the caller (403 for non-owners/legacy orphan shares) |
+| GET | `/api/workouts/shared/{share_id}` | Public share read (no owner identifier returned) |
 | GET/PUT | `/api/users/profile` | Profile incl. server-computed `usage` |
 | POST | `/api/training-plan/generate` | Generate + store a training plan skeleton (rate-limited, 1 active plan for free tier) |
 | GET | `/api/training-plan/list` | Caller's training plan summaries, newest first |
@@ -164,7 +165,7 @@ source venv/bin/activate                                                  # alwa
 cd backend && pip install -r requirements.txt -r requirements-dev.txt     # sync runtime + test deps
 cd backend && uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
-# Tests (907 tests, 90% coverage floor enforced in CI, ~9s)
+# Tests (958 tests, 90% coverage floor enforced in CI, ~16s)
 make test                                         # full suite
 make test-v                                       # verbose
 make test-cov                                     # with coverage + HTML report

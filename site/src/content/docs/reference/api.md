@@ -36,8 +36,9 @@ Base URL: the container itself (default `http://localhost:8000`). All JSON route
 | GET | `/api/workouts/history` | Saved workouts for the caller. |
 | GET | `/api/workouts/{id}` | Read one saved workout (owner-only). |
 | DELETE | `/api/workouts/{id}` | Delete a saved workout (owner-only). |
-| POST | `/api/workouts/share` | Create a shareable link. Returns `{shareId, shareUrl}`; `shareUrl` is absolute when `PUBLIC_BASE_URL` is configured, otherwise relative (`/shared/{id}`, resolve against the instance origin). |
-| GET | `/api/workouts/shared/{share_id}` | Public share read (no auth). |
+| POST | `/api/workouts/share` | Create a shareable link (records the owner for deletion, never exposed publicly). Returns `{shareId, shareUrl}`; `shareUrl` is absolute when `PUBLIC_BASE_URL` is configured, otherwise relative (`/shared/{id}`, resolve against the instance origin). |
+| DELETE | `/api/workouts/share/{share_id}` | Delete a shared link owned by the caller (403 for non-owners and legacy orphan shares). |
+| GET | `/api/workouts/shared/{share_id}` | Public share read (no auth; never exposes the owner). |
 
 ## Chat
 

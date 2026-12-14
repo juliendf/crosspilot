@@ -11,7 +11,9 @@ Conventions preserved from the Firestore implementation:
   plus ``engagement_metrics`` (the ``engagement_json`` payload) plus ``id``.
 * Workout dicts use the camelCase API keys (``markdownContent``,
   ``timerConfig``, ``coachNotes``...) with ``createdAt`` as an ISO string.
-* ``shared_workouts`` rows never store a user identifier.
+* ``shared_workouts`` rows record an internal ``owner_id`` for ownership
+  checks and account-deletion purge; it is never returned by the public
+  read path.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from db.models import (
     RateLimit,
     RateLimitWindow,
     RegenerationEvent,
+    SharedWorkout,
     User,
     Workout,
 )
@@ -45,6 +48,7 @@ from models.workout import GeneratedWorkout
 from services.storage_content import (  # noqa: F401  (re-exported)
     create_shared_workout,
     delete_feedback_service,
+    delete_shared_workout,
     delete_wod_service,
     get_all_feedback,
     get_recent_wods,
@@ -176,13 +180,19 @@ def delete_user_data(user_id: str) -> None:
 
     The user row deletion cascades to workouts and training plans (and their
     sessions) through the database foreign keys; rate-limit counters,
-    feedback and regeneration events are removed explicitly.
+    feedback, regeneration events and owned shared workouts are removed
+    explicitly. Shared workouts are deleted explicitly (in addition to the
+    ``ON DELETE CASCADE`` foreign key) so account deletion purges owned
+    shares even on SQLite when foreign-key pragmas are off.
     """
     try:
         with get_db_session() as session:
             session.query(Feedback).filter(Feedback.user_id == user_id).delete(
                 synchronize_session=False
             )
+            session.query(SharedWorkout).filter(
+                SharedWorkout.owner_id == user_id
+            ).delete(synchronize_session=False)
             session.query(RateLimit).filter(RateLimit.user_id == user_id).delete(
                 synchronize_session=False
             )
@@ -398,6 +408,7 @@ __all__ = [
     "delete_workout",
     "create_shared_workout",
     "get_shared_workout",
+    "delete_shared_workout",
     "save_wod",
     "get_wod_by_date",
     "get_recent_wods",

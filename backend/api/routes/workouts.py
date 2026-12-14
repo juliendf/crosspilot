@@ -567,6 +567,39 @@ async def share_workout(
         raise HTTPException(status_code=500, detail="Failed to share workout")
 
 
+@router.delete("/share/{share_id}")
+async def delete_shared_workout(
+    share_id: str,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Delete a shared workout owned by the caller.
+
+    Legacy shares created before ownership was recorded (``owner_id IS
+    NULL``) cannot be claimed or deleted by anyone; they expire through the
+    documented retention policy.
+
+    Raises:
+        HTTPException: 400 on unsafe IDs, 403 unauthenticated, when the
+            caller does not own the share, or for legacy orphan shares,
+            404 when the share does not exist.
+    """
+    if not storage_service.is_safe_document_id(share_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Share ID contains unsupported characters",
+        )
+    try:
+        await asyncio.to_thread(
+            storage_service.delete_shared_workout, share_id, user_id
+        )
+        return {"status": "deleted"}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Error deleting shared workout %s", share_id)
+        raise HTTPException(status_code=500, detail="Failed to delete shared workout")
+
+
 @router.get("/shared/{share_id}")
 async def get_shared_workout(share_id: str):
     """Fetch a shared workout by ID. No authentication required."""
