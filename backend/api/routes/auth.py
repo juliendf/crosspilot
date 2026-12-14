@@ -112,7 +112,9 @@ async def register(payload: RegisterRequest, response: Response) -> AuthResponse
     )
     _set_refresh_cookie(response, refresh_token)
     return AuthResponse(
-        accessToken=auth_service.create_access_token(user.id, user.role.value),
+        accessToken=await asyncio.to_thread(
+            auth_service.create_access_token, user.id, user.role.value
+        ),
         user=user,
     )
 
@@ -137,7 +139,9 @@ async def login(payload: LoginRequest, response: Response) -> AuthResponse:
     )
     _set_refresh_cookie(response, refresh_token)
     return AuthResponse(
-        accessToken=auth_service.create_access_token(user.id, user.role.value),
+        accessToken=await asyncio.to_thread(
+            auth_service.create_access_token, user.id, user.role.value
+        ),
         user=user,
     )
 

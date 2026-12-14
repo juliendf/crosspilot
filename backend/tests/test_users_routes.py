@@ -23,18 +23,14 @@ from unittest.mock import MagicMock, AsyncMock, patch
 class TestGetProfileEdgeCases:
     """Test uncovered branches in GET /api/users/profile."""
 
-    async def test_profile_missing_creates_default(self, client, mock_storage, mock_rate_limit_usage):
-        """When user has no profile, a default is created and returned."""
-        # First call returns empty (no profile), second returns the created default
-        mock_storage.get_user_profile.side_effect = [
-            {},  # Profile not found (empty dict is falsy for `not profile_data`)
-            {"id": "test-user-123", "name": "Athlete", "fitness_level": "Intermediate", "tier": "free", "role": "user", "beta_approved": False},
-        ]
+    async def test_profile_missing_returns_401(self, client, mock_storage, mock_rate_limit_usage):
+        """An empty profile (deleted account) must 401, never auto-create."""
+        mock_storage.get_user_profile.return_value = {}
 
         resp = await client.get("/api/users/profile")
-        assert resp.status_code == 200
-        # update_user_profile should have been called to create default
-        mock_storage.update_user_profile.assert_called()
+        assert resp.status_code == 401
+        # The users row must not be resurrected.
+        mock_storage.update_user_profile.assert_not_called()
 
     async def test_profile_record_login_failure_still_returns(self, client, mock_storage, mock_rate_limit_usage):
         """Login recording failure should not prevent profile return."""

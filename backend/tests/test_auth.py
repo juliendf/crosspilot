@@ -139,6 +139,14 @@ class TestTokenValidation:
         """Valid JWT should allow access."""
         app.dependency_overrides.clear()
 
+        # Seed the users row: the middleware verifies that the JWT sub still
+        # exists and that the "tv" claim matches token_version.
+        from db.models import User
+        from db.session import get_db_session
+
+        with get_db_session() as session:
+            session.add(User(id="real-user-id", email="real@example.com"))
+
         token = auth_service.create_access_token("real-user-id", "user")
 
         with patch("services.storage_service.get_user_workouts", return_value=[]):

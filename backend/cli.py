@@ -46,6 +46,8 @@ def cmd_reset_password(email: str, password: str | None) -> int:
         user_id = user.id
         user_email = user.email
         user.password_hash = hashed
+        # Invalidate outstanding access tokens (tv claim no longer matches).
+        user.token_version = (user.token_version or 0) + 1
         session.commit()
 
     revoke_all_refresh_tokens(user_id)

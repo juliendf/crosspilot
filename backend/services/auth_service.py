@@ -3,8 +3,11 @@
 Replaces Firebase Auth with self-contained email/password auth:
 
 * Argon2id password hashing via ``pwdlib.PasswordHash.recommended()``.
-* HS256 JWT access tokens (claims: ``sub``, ``role``, ``type``, ``iat``,
-  ``exp``) signed with ``SECRET_KEY``.
+* HS256 JWT access tokens (claims: ``sub``, ``role``, ``type``, ``tv``,
+  ``iat``, ``exp``) signed with ``SECRET_KEY``. The ``tv`` claim carries the
+  user's ``token_version``; it is verified against the database on every
+  authenticated request so password changes and admin resets revoke
+  outstanding access tokens immediately.
 * Opaque refresh tokens (``secrets.token_urlsafe(48)``) stored as SHA-256
   hex digests in the ``refresh_tokens`` table, with rotation + revocation.
 
@@ -77,22 +80,31 @@ def verify_password(plain: str, hashed: Optional[str]) -> bool:
         return False
 
 
-def create_access_token(user_id: str, role: str) -> str:
+def create_access_token(
+    user_id: str,
+    role: str,
+    token_version: Optional[int] = None,
+) -> str:
     """Sign an HS256 JWT access token.
 
     Args:
         user_id: Authenticated user identifier (JWT ``sub`` claim).
         role: User role string ("user" or "admin").
+        token_version: Value embedded as the ``tv`` claim. When omitted the
+            current value is read from the users row (0 when it is missing).
 
     Returns:
         Encoded JWT string.
     """
     settings = get_settings()
+    if token_version is None:
+        token_version = get_user_token_version(user_id)
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "role": role,
         "type": "access",
+        "tv": int(token_version or 0),
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }
@@ -142,6 +154,52 @@ def get_user_by_id(user_id: str) -> Optional[AuthUser]:
     with get_db_session() as session:
         user = session.get(User, user_id)
         return _auth_user_from_row(user) if user else None
+
+
+def get_user_token_version(user_id: str) -> int:
+    """Return the user's ``token_version`` (0 for unknown/missing rows)."""
+    with get_db_session() as session:
+        user = session.get(User, user_id)
+        return (user.token_version or 0) if user else 0
+
+
+def get_user_auth_state(user_id: str) -> Optional[dict]:
+    """Return the auth-relevant state of a user row.
+
+    Args:
+        user_id: Candidate user identifier (JWT ``sub`` claim).
+
+    Returns:
+        ``{"token_version": int}`` when the row exists, ``None`` otherwise.
+        The auth middleware treats ``None`` as "unknown identity" and rejects
+        the request, so a deleted account cannot be resurrected by replaying
+        an unexpired access token.
+    """
+    with get_db_session() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            return None
+        return {"token_version": user.token_version or 0}
+
+
+def increment_token_version(user_id: str) -> int:
+    """Bump ``token_version`` so outstanding access tokens stop verifying.
+
+    Called on password change / admin password reset. Account deletion does
+    not need it: the middleware rejects tokens whose ``sub`` has no row.
+
+    Args:
+        user_id: Owner of the tokens to invalidate.
+
+    Returns:
+        The new ``token_version`` (0 when the row does not exist).
+    """
+    with get_db_session() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            return 0
+        user.token_version = (user.token_version or 0) + 1
+        return user.token_version
 
 
 def register_user(
@@ -340,6 +398,7 @@ def rotate_refresh_token(raw_token: str) -> tuple[str, AuthUser, str]:
             )
 
         auth_user = _auth_user_from_row(user)
+        token_version = user.token_version or 0
 
         # Atomically revoke the presented token: only one concurrent request
         # can win the conditional UPDATE, so a single refresh token cannot
@@ -366,7 +425,9 @@ def rotate_refresh_token(raw_token: str) -> tuple[str, AuthUser, str]:
             )
         )
 
-    access_token = create_access_token(auth_user.id, auth_user.role.value)
+    access_token = create_access_token(
+        auth_user.id, auth_user.role.value, token_version
+    )
     return new_raw, auth_user, access_token
 
 
@@ -398,7 +459,12 @@ def revoke_all_refresh_tokens(user_id: str) -> None:
 
 
 def update_password(user_id: str, new_password: str) -> None:
-    """Update a user's password hash (auth endpoints + CLI)."""
+    """Update a user's password hash and bump ``token_version``.
+
+    Bumping ``token_version`` invalidates every outstanding JWT access token
+    for the account (they embed the previous value as the ``tv`` claim).
+    Used by auth endpoints (change password) and the CLI.
+    """
     hashed = hash_password(new_password)
     with get_db_session() as session:
         user = session.get(User, user_id)
@@ -408,6 +474,7 @@ def update_password(user_id: str, new_password: str) -> None:
                 detail="User not found",
             )
         user.password_hash = hashed
+        user.token_version = (user.token_version or 0) + 1
 
 
 def change_password(user_id: str, current_password: str, new_password: str) -> str:
