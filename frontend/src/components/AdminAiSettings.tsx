@@ -162,6 +162,10 @@ const AdminAiSettings: React.FC<AdminAiSettingsProps> = ({ embedded = false, onA
         setAvailableModels([]);
         setModelsError(null);
         setManualModel(false);
+        setTestResult(null);
+        setClearApiKey(false);
+        setApiKey('');
+        setModel(settings && next === settings.provider && settings.source === 'database' ? settings.model : '');
     };
 
     const handleBaseUrlChange = (next: string) => {
@@ -363,6 +367,8 @@ const AiSettingsForm: React.FC<FormProps> = (props) => {
         );
     }
 
+    const hasStoredKeyForProvider = Boolean(settings?.hasApiKey && settings.provider === provider);
+
     const form = (
         <div className="space-y-5">
             {/* Read-only notice: values come from .env and ALLOW_UI_AI_CONFIG is off. */}
@@ -479,7 +485,7 @@ const AiSettingsForm: React.FC<FormProps> = (props) => {
             {/* API key — always rendered so a fresh install can enter it for any provider. */}
             <div>
                 <label className="block text-sm font-medium mb-1 text-zinc-300">API Key</label>
-                {settings?.hasApiKey && settings.apiKeyPreview && (
+                {hasStoredKeyForProvider && settings?.apiKeyPreview && (
                     <div className="mb-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300">
                         {settings.apiKeyPreview}
                     </div>
@@ -489,14 +495,14 @@ const AiSettingsForm: React.FC<FormProps> = (props) => {
                     value={apiKey}
                     onChange={(e) => onApiKeyChange(e.target.value)}
                     disabled={!editable || clearApiKey}
-                    placeholder={settings?.hasApiKey ? 'Leave blank to keep existing key' : 'Paste API key'}
+                    placeholder={hasStoredKeyForProvider ? 'Leave blank to keep existing key' : 'Paste API key'}
                     autoComplete="new-password"
                     className={inputClass}
                 />
                 {provider === 'openai_compatible' && (
                     <p className="mt-1 text-xs text-zinc-500">Optional for local servers such as Ollama.</p>
                 )}
-                {settings?.hasApiKey && (
+                {hasStoredKeyForProvider && (
                     <label className="mt-2 flex items-center gap-2 text-xs text-zinc-400 cursor-pointer w-fit">
                         <input
                             type="checkbox"
