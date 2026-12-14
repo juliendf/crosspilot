@@ -18,7 +18,7 @@ The FastAPI app serves the SPA statically and exposes the JSON API under `/api/`
 backend/
 ├── main.py                       # App init, CORS, static SPA serving, router registration
 ├── config.py                     # Typed Settings from env vars (single source of config)
-├── cli.py                        # Management CLI (reset-password, promote-admin)
+├── cli.py                        # Management CLI (reset-password, promote-admin, prune)
 ├── api/
 │   ├── routes/                   # HTTP endpoints per domain
 │   ├── middleware/auth.py        # Local JWT bearer verification (AUTH_MODE=none bypasses it)

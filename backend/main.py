@@ -117,7 +117,11 @@ class BodySizeLimitMiddleware:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Apply pending Alembic migrations on startup (AUTO_MIGRATE=true default)."""
+    """Apply pending Alembic migrations on startup (AUTO_MIGRATE=true default).
+
+    Optionally run one retention-cleanup pass (ENABLE_STARTUP_RETENTION_CLEANUP,
+    default false — prefer `python -m cli prune` from cron for large tables).
+    """
     try:
         from db.migrations import run_migrations
 
@@ -125,6 +129,17 @@ async def lifespan(_app: FastAPI):
     except Exception:
         logger.exception("Database migration step failed at startup")
         raise
+
+    if get_settings().enable_startup_retention_cleanup:
+        try:
+            from services.retention_service import run_retention_cleanup
+
+            report = await asyncio.to_thread(run_retention_cleanup)
+            logger.info("Startup retention cleanup: %s", report.as_dict())
+        except Exception:
+            # Never block serving traffic because a cleanup pass failed; the
+            # CLI (python -m cli prune) can finish the job.
+            logger.exception("Startup retention cleanup failed (ignored)")
     yield
 
 

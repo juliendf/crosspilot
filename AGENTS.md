@@ -12,7 +12,7 @@ Stack: React 18 + Vite + Tailwind frontend, FastAPI + Python backend, SQLAlchemy
 backend/
 ├── main.py                        # App init, CORS, static SPA serving, router registration
 ├── config.py                      # Typed Settings from env vars (single source of config)
-├── cli.py                         # Management CLI (reset-password, promote-admin)
+├── cli.py                         # Management CLI (reset-password, promote-admin, prune)
 ├── api/
 │   ├── routes/                    # HTTP endpoints (config, auth, workouts, chat, users, admin, wods, feedback, training_plans, training_plan_sessions)
 │   ├── middleware/auth.py         # Local JWT bearer verification (AUTH_MODE=none bypasses it)
@@ -34,6 +34,7 @@ backend/
 │   ├── admin_service.py           # Admin dashboard data + analytics
 │   ├── analytics_service.py       # Usage analytics
 │   ├── fallback_workout_service.py # Fallback when AI is unavailable
+│   ├── retention_service.py       # Batched retention cleanup for expired/unbounded rows (issue #29)
 │   ├── ai_errors.py               # Client-safe AI error mapping + correlation ids
 │   └── workout_validator.py       # Workout validation logic
 ├── db/
@@ -167,7 +168,7 @@ source venv/bin/activate                                                  # alwa
 cd backend && pip install -r requirements.txt -r requirements-dev.txt     # sync runtime + test deps
 cd backend && uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
-# Tests (1007 tests, 90% coverage floor enforced in CI, ~24s)
+# Tests (1031 tests, 90% coverage floor enforced in CI, ~24s)
 make test                                         # full suite
 make test-v                                       # verbose
 make test-cov                                     # with coverage + HTML report

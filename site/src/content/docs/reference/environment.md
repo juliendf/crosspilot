@@ -73,6 +73,20 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `STATIC_DIR` | `/app/static` | Directory containing the built frontend served by the backend container. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Uvicorn `--forwarded-allow-ips` (container CMD). Peers on this list may set `X-Forwarded-For`/`X-Forwarded-Proto`; `request.client` (used by IP-based registration rate limiting) is then rewritten from the header. Set it to your reverse-proxy IP or CIDR (e.g. `172.16.0.0/12`) when the proxy reaches the container over a Docker bridge network. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/). |
 
+## Data retention (issue #29)
+
+Retention cleanup prunes expired/unbounded rows in bounded batches (never one unbounded `DELETE`). Run it on demand with `docker exec crosspilot python -m cli prune [--dry-run]` (cron-friendly); `ENABLE_STARTUP_RETENTION_CLEANUP=true` also runs one pass at startup. `0` disables a rule (rows are kept forever).
+
+| Variable | Default | Description |
+|---|---|---|
+| `RETENTION_REFRESH_TOKENS_DAYS` | `7` | Delete refresh tokens expired or revoked for more than this many days. |
+| `RETENTION_RATE_LIMIT_WINDOWS_DAYS` | `7` | Delete rate-limit windows whose `window_end` is older than this. |
+| `RETENTION_REGENERATION_EVENTS_DAYS` | `90` | Delete generation/regeneration analytics events older than this. |
+| `RETENTION_LEGACY_SHARES_DAYS` | `90` | Delete legacy orphan shares (`owner_id IS NULL`, created before ownership was recorded) older than this — the 90-day policy from the [security guide](/self-hosting/auth-and-security/#shared-workout-links). |
+| `RETENTION_SHARED_WORKOUTS_DAYS` | `0` | Optional TTL for **owned** shares. `0` (default) keeps owned shares forever. |
+| `RETENTION_BATCH_SIZE` | `500` | Rows per DELETE batch. |
+| `ENABLE_STARTUP_RETENTION_CLEANUP` | `false` | Run one retention-cleanup pass at application startup (after migrations). Failures are logged and never block startup. |
+
 ## Compose-only variables
 
 Used by the Docker Compose files rather than the app itself:

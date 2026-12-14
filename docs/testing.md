@@ -9,9 +9,9 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | Metric | Value |
 |--------|-------|
 | Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
-| Test files | 33 |
-| Total tests | 1007 |
-| Runtime | ~9s |
+| Test files | 39 |
+| Total tests | 1031 |
+| Runtime | ~24s |
 | Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
 | Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |
 
@@ -39,6 +39,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | `test_rate_limit.py` | 14 | Rate limit tier config, enforcement, user profile endpoints |
 | `test_rate_limit_middleware.py` | 29 | Rate limit middleware internals: usage counters, `check_rate_limit`, atomic upserts |
 | `test_regenerate_routes.py` | 25 | `/api/workouts/regenerate` with previous-workout context |
+| `test_retention.py` | 24 | `retention_service.py` batched cleanup (expired tokens/windows/events/legacy shares, dry-run, `cli prune`, migration 0006) |
 | `test_self_hosted_phase3.py` | 48 | Self-hosting migration invariants: SQLAlchemy storage, JWT auth, refresh rotation, token-version checks |
 | `test_static_spa.py` | 16 | Static SPA serving, catch-all routing, cache headers |
 | `test_storage_content.py` | 9 | `storage_content.py`: WOD + feedback persistence |

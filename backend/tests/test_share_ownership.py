@@ -253,7 +253,9 @@ class TestMigration0005:
             finally:
                 engine.dispose()
 
-        command.upgrade(cfg, "head")
+        # Target 0005 explicitly (not "head"): later migrations may exist, and
+        # this test only covers the 0005 upgrade/downgrade cycle.
+        command.upgrade(cfg, "0005")
         assert "owner_id" in _columns()
 
         # Pin the target revision: head may move past 0005 (e.g. 0006), so
@@ -261,5 +263,5 @@ class TestMigration0005:
         command.downgrade(cfg, "0004")
         assert "owner_id" not in _columns()
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0005")
         assert "owner_id" in _columns()

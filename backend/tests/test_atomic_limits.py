@@ -306,13 +306,13 @@ class TestMigration0006:
             finally:
                 migration_engine.dispose()
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0006")
         assert "uq_regeneration_events_session_attempt" in _indexes()
 
-        command.downgrade(cfg, "-1")
+        command.downgrade(cfg, "0005")
         assert "uq_regeneration_events_session_attempt" not in _indexes()
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0006")
         assert "uq_regeneration_events_session_attempt" in _indexes()
 
     def test_upgrade_deduplicates_existing_regeneration_rows(
