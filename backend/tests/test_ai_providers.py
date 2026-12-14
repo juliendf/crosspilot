@@ -559,6 +559,32 @@ class TestHealthPing:
         with pytest.raises(AIInvalidResponseError):
             await provider.health_ping(timeout_seconds=5.0)
 
+    @pytest.mark.asyncio
+    async def test_ping_swaps_to_max_completion_tokens_when_rejected(self):
+        seen_payloads = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            seen_payloads.append(body)
+            if "max_tokens" in body:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+                            "code": "unsupported_parameter",
+                        }
+                    },
+                )
+            return httpx.Response(200, json=_completion("OK"))
+
+        provider = _make_provider(handler)
+        assert await provider.health_ping(timeout_seconds=5.0) == "OK"
+        assert len(seen_payloads) == 2
+        assert "max_tokens" in seen_payloads[0]
+        assert "max_tokens" not in seen_payloads[1]
+        assert seen_payloads[1]["max_completion_tokens"] >= 1024
+
 
 def request_auth(seen):
     return seen is not None

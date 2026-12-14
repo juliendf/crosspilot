@@ -220,11 +220,11 @@ class OpenAICompatibleProvider(BaseAIProvider):
             payload["response_format"] = {"type": "json_object"}
 
         try:
-            data = await self._request_json(payload, timeout_seconds)
+            data = await self._request_with_token_fallback(payload, timeout_seconds)
         except AINonTransientError as error:
             if self._can_fallback_json_mode(use_json_mode, error):
                 payload.pop("response_format", None)
-                data = await self._request_json(payload, timeout_seconds)
+                data = await self._request_with_token_fallback(payload, timeout_seconds)
             else:
                 raise
 
@@ -234,6 +234,30 @@ class OpenAICompatibleProvider(BaseAIProvider):
                 "OpenAI-compatible endpoint returned an empty response."
             )
         return content
+
+    @staticmethod
+    def _should_swap_max_completion_tokens(
+        payload: Dict[str, Any], error: AINonTransientError
+    ) -> bool:
+        """Whether a 400/422 rejection asks for ``max_completion_tokens`` instead of ``max_tokens``."""
+        rejected = getattr(error, "status_code", None)
+        return (
+            "max_tokens" in payload
+            and rejected in (400, 422)
+            and "max_completion_tokens" in str(error).lower()
+        )
+
+    async def _request_with_token_fallback(
+        self, payload: Dict[str, Any], timeout_seconds: float
+    ) -> Dict[str, Any]:
+        """Send a JSON completion, swapping ``max_tokens`` -> ``max_completion_tokens`` if rejected."""
+        try:
+            return await self._request_json(payload, timeout_seconds)
+        except AINonTransientError as error:
+            if not self._should_swap_max_completion_tokens(payload, error):
+                raise
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
+            return await self._request_json(payload, timeout_seconds)
 
     def _can_fallback_json_mode(
         self, use_json_mode: bool, error: AINonTransientError
@@ -529,8 +553,10 @@ class OpenAICompatibleProvider(BaseAIProvider):
         """
         payload = self._chat_payload([{"role": "user", "content": "Reply with OK"}])
         payload["model"] = self.model
-        payload["max_tokens"] = 8
-        data = await self._request_json(payload, timeout_seconds)
+        # Reasoning models count thinking tokens against max_completion_tokens;
+        # 1024 avoids empty responses while keeping the completion trivial.
+        payload["max_tokens"] = 1024
+        data = await self._request_with_token_fallback(payload, timeout_seconds)
         content = self._first_choice_content(data)
         if not content:
             raise AIInvalidResponseError(
