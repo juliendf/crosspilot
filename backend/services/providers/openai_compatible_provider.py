@@ -219,14 +219,9 @@ class OpenAICompatibleProvider(BaseAIProvider):
         if use_json_mode:
             payload["response_format"] = {"type": "json_object"}
 
-        try:
-            data = await self._request_with_token_fallback(payload, timeout_seconds)
-        except AINonTransientError as error:
-            if self._can_fallback_json_mode(use_json_mode, error):
-                payload.pop("response_format", None)
-                data = await self._request_with_token_fallback(payload, timeout_seconds)
-            else:
-                raise
+        data = await self._request_with_compat_fallbacks(
+            payload, timeout_seconds, use_json_mode=use_json_mode
+        )
 
         content = self._first_choice_content(data)
         if not content:
@@ -247,17 +242,46 @@ class OpenAICompatibleProvider(BaseAIProvider):
             and "max_completion_tokens" in str(error).lower()
         )
 
-    async def _request_with_token_fallback(
-        self, payload: Dict[str, Any], timeout_seconds: float
+    @staticmethod
+    def _should_drop_temperature(
+        payload: Dict[str, Any], error: AINonTransientError
+    ) -> bool:
+        """Whether a 400/422 rejection asks to omit or keep default ``temperature``."""
+        rejected = getattr(error, "status_code", None)
+        return (
+            "temperature" in payload
+            and rejected in (400, 422)
+            and "temperature" in str(error).lower()
+        )
+
+    async def _request_with_compat_fallbacks(
+        self,
+        payload: Dict[str, Any],
+        timeout_seconds: float,
+        *,
+        use_json_mode: bool = False,
     ) -> Dict[str, Any]:
-        """Send a JSON completion, swapping ``max_tokens`` -> ``max_completion_tokens`` if rejected."""
-        try:
-            return await self._request_json(payload, timeout_seconds)
-        except AINonTransientError as error:
-            if not self._should_swap_max_completion_tokens(payload, error):
+        """Send a JSON completion with automatic compatibility fallbacks.
+
+        Handles models that require ``max_completion_tokens`` instead of
+        ``max_tokens``, reject custom ``temperature`` values, or reject
+        ``response_format`` when ``supports_json_mode == "auto"``.
+        """
+        for _ in range(4):
+            try:
+                return await self._request_json(payload, timeout_seconds)
+            except AINonTransientError as error:
+                if self._should_swap_max_completion_tokens(payload, error):
+                    payload["max_completion_tokens"] = payload.pop("max_tokens")
+                    continue
+                if self._should_drop_temperature(payload, error):
+                    payload.pop("temperature", None)
+                    continue
+                if self._can_fallback_json_mode(use_json_mode, error) and "response_format" in payload:
+                    payload.pop("response_format", None)
+                    continue
                 raise
-            payload["max_completion_tokens"] = payload.pop("max_tokens")
-            return await self._request_json(payload, timeout_seconds)
+        return await self._request_json(payload, timeout_seconds)  # pragma: no cover
 
     def _can_fallback_json_mode(
         self, use_json_mode: bool, error: AINonTransientError
@@ -305,6 +329,18 @@ class OpenAICompatibleProvider(BaseAIProvider):
 
         stream_ctx = await self._open_stream(payload, timeout_seconds)
         try:
+            if (
+                self._stream_rejected_with(stream_ctx, (400, 422))
+                and stream_ctx.error is not None
+                and self._should_drop_temperature(payload, stream_ctx.error)
+            ):
+                logger.warning(
+                    "Endpoint rejected temperature while streaming (HTTP %s); retrying with default temperature",
+                    getattr(stream_ctx.error, "status_code", None),
+                )
+                await stream_ctx.aclose()
+                payload.pop("temperature", None)
+                stream_ctx = await self._open_stream(payload, timeout_seconds)
             stream_ctx = await self._maybe_fallback_json_mode(
                 stream_ctx, payload, use_json_mode, timeout_seconds
             )
@@ -556,7 +592,7 @@ class OpenAICompatibleProvider(BaseAIProvider):
         # Reasoning models count thinking tokens against max_completion_tokens;
         # 1024 avoids empty responses while keeping the completion trivial.
         payload["max_tokens"] = 1024
-        data = await self._request_with_token_fallback(payload, timeout_seconds)
+        data = await self._request_with_compat_fallbacks(payload, timeout_seconds)
         content = self._first_choice_content(data)
         if not content:
             raise AIInvalidResponseError(
