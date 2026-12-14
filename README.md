@@ -141,6 +141,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | Variable | Default | Description |
 |---|---|---|
 | `AI_PROVIDER` | `gemini` | `gemini` or `openai_compatible`. |
+| `AI_ENCRYPTION_KEY` | *(none; falls back to `SECRET_KEY`)* | Optional dedicated key (at least 32 characters in production) used to encrypt the AI provider API key saved from the admin dashboard (`app_settings` row `ai_config`). When unset, a key is derived from `SECRET_KEY` so existing deployments keep working; a warning is logged once in production. Rotating either secret makes stored AI keys undecryptable — re-encrypt with `docker exec crosspilot python -m cli rotate-ai-key --from-key <previous-key>` (see the [auth & security guide](https://crosspilot.dev/self-hosting/auth-and-security/)). |
 | `GEMINI_API_KEY` | *(none)* | Required when `AI_PROVIDER=gemini`. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model id used when `AI_PROVIDER=gemini`. |
 | `AI_BASE_URL` | *(none)* | OpenAI-compatible base URL, e.g. `http://host.docker.internal:11434/v1` (Ollama), `https://openrouter.ai/api/v1` (OpenRouter). |

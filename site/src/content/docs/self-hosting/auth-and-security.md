@@ -36,6 +36,25 @@ openssl rand -hex 32
 
 Development environments (`ENVIRONMENT=development`) apply a deterministic fallback key with a warning so local runs keep working — never rely on that in production.
 
+## AI key encryption (`AI_ENCRYPTION_KEY`)
+
+The provider API key saved from the Admin Dashboard is encrypted at rest in the database (Fernet, derived SHA-256 -> urlsafe base64). The encryption key is:
+
+1. `AI_ENCRYPTION_KEY` when set — a dedicated secret, at least 32 characters in production (the container refuses to start otherwise). Generate one with `openssl rand -hex 32`.
+2. Otherwise a key derived from `SECRET_KEY`, so existing deployments keep working. In production a warning is logged **once** reminding you that rotating `SECRET_KEY` would make stored AI keys undecryptable.
+
+Rotating either secret makes already-encrypted AI keys undecryptable: the app logs an actionable error and treats the stored key as absent (you are never locked out, but the provider key must be restored). To rotate safely:
+
+```bash
+# 1. Generate and set the new key in .env (AI_ENCRYPTION_KEY=...)
+# 2. Re-encrypt stored AI keys with the OLD key before startup switches over:
+docker exec crosspilot python -m cli rotate-ai-key --from-key <old-AI_ENCRYPTION_KEY-or-SECRET_KEY> \
+    [--to-key <new-AI_ENCRYPTION_KEY>]
+#    --to-key defaults to the AI_ENCRYPTION_KEY / SECRET_KEY currently set in the environment.
+```
+
+`rotate-ai-key` runs inside a single DB transaction: a wrong `--from-key` fails with exit code 1 and rolls back (nothing is modified). When there is no stored AI key, it reports "nothing to re-encrypt" and exits 0. Nothing is ever rewritten automatically at startup — re-encryption is always an explicit operator action.
+
 ## Registration controls
 
 | Variable | Default | Effect |
@@ -113,6 +132,7 @@ docker exec crosspilot python -m cli prune
 ## Practical hardening
 
 - Generate `SECRET_KEY` with `openssl rand -hex 32`; treat it like a password.
+- Set a dedicated `AI_ENCRYPTION_KEY` so AI provider keys survive `SECRET_KEY` rotations (see [AI key encryption](#ai-key-encryption-ai_encryption_key)).
 - Keep `AUTH_MODE=none` instances off the public internet, or front them with a proxy that enforces access control.
 - Set `ALLOW_REGISTRATION=false` after your household's accounts exist.
 - Put TLS in front of the container (see [Reverse proxy](/self-hosting/reverse-proxy/)). With `ENVIRONMENT=production` the cookie is already `Secure` by default; set `COOKIE_SECURE=false` only for deliberate plain-HTTP use.

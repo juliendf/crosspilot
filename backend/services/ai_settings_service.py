@@ -7,8 +7,10 @@ Resolution order (``get_effective_ai_config()``):
 2. Environment defaults (:class:`config.Settings`).
 
 The stored API key is encrypted at rest with a deterministic Fernet key
-derived from ``SECRET_KEY`` (SHA-256 -> urlsafe base64). Plaintext keys are
-never returned by any API response; only ``hasApiKey`` and a masked preview
+derived from ``AI_ENCRYPTION_KEY`` when set, falling back explicitly to
+``SECRET_KEY`` (SHA-256 -> urlsafe base64) so existing deployments keep
+working without a dedicated key (issue #36). Plaintext keys are never
+returned by any API response; only ``hasApiKey`` and a masked preview
 (e.g. ``"sk-...1234"``).
 """
 
@@ -59,15 +61,60 @@ class AiConfig:
 # Encryption helpers
 # ---------------------------------------------------------------------------
 
-def _fernet() -> Fernet:
-    """Build a Fernet from the (validated) SECRET_KEY.
+def fernet_from_secret(secret: str) -> Fernet:
+    """Derive a deterministic Fernet key from an arbitrary secret string.
 
-    The key is deterministic so entries survive process restarts; the secret
-    key itself is required to be >= 32 chars in production (config module).
+    The derivation is SHA-256 -> urlsafe base64; it is shared by the runtime
+    encryption path and the ``cli rotate-ai-key`` command so both agree.
+
+    Args:
+        secret: The raw secret (``AI_ENCRYPTION_KEY`` or ``SECRET_KEY``).
+
+    Returns:
+        A ``Fernet`` instance derived from the secret.
     """
-    secret = get_settings().secret_key or _DEV_FALLBACK_SECRET_KEY
     digest = hashlib.sha256(secret.encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
+
+
+# Log the SECRET_KEY fallback warning only once per process so request-heavy
+# paths (encrypted key resolution on every chat call) do not spam the logs.
+_ai_key_fallback_warned = False
+
+
+def _fernet() -> Fernet:
+    """Build a Fernet from AI_ENCRYPTION_KEY, falling back to SECRET_KEY.
+
+    The key is deterministic so entries survive process restarts;
+    ``AI_ENCRYPTION_KEY`` (>= 32 chars in production) is preferred and
+    ``SECRET_KEY`` keeps pre-#36 deployments working. The fallback is logged
+    once in production so operators know stored AI keys still depend on
+    ``SECRET_KEY`` rotation.
+    """
+    global _ai_key_fallback_warned
+    settings = get_settings()
+    secret = settings.ai_encryption_key
+    if secret:
+        return fernet_from_secret(secret)
+
+    secret = settings.secret_key or _DEV_FALLBACK_SECRET_KEY
+    if not _ai_key_fallback_warned:
+        _ai_key_fallback_warned = True
+        if settings.environment == "production":
+            logger.warning(
+                "AI_ENCRYPTION_KEY is not set; encrypting stored AI provider "
+                "keys with a key derived from SECRET_KEY (issue #36 "
+                "fallback). Rotating SECRET_KEY will make stored AI keys "
+                "undecryptable — set a dedicated AI_ENCRYPTION_KEY (>= 32 "
+                "chars) and, if needed, re-encrypt with: "
+                "python -m cli rotate-ai-key --from-key <old-SECRET_KEY>"
+            )
+        else:
+            logger.debug(
+                "AI_ENCRYPTION_KEY not set; using SECRET_KEY-derived Fernet "
+                "key for stored AI provider keys (development fallback)."
+            )
+    return fernet_from_secret(secret)
 
 
 def encrypt_api_key(api_key: str) -> str:
@@ -78,13 +125,22 @@ def encrypt_api_key(api_key: str) -> str:
 def decrypt_api_key(token: str) -> Optional[str]:
     """Decrypt a stored API key; returns None when undecryptable.
 
-    An undecryptable entry (e.g. SECRET_KEY rotated) is treated as "no key
-    stored" so the operator is never locked out by a bad secret.
+    An undecryptable entry (e.g. the encryption key rotated) is treated as
+    "no key stored" so the operator is never locked out by a bad secret. A
+    clear, actionable error is logged with the recovery options.
     """
     try:
         return _fernet().decrypt(token.encode("utf-8")).decode("utf-8")
     except (InvalidToken, ValueError, TypeError) as error:
-        logger.error("Could not decrypt stored AI API key (SECRET_KEY changed?): %s", error)
+        logger.error(
+            "Could not decrypt stored AI API key (%s). The AI encryption key "
+            "(AI_ENCRYPTION_KEY or SECRET_KEY) probably changed. Restore the "
+            "previous key and re-encrypt with: python -m cli rotate-ai-key "
+            "--from-key <previous-key> — or simply re-save the provider API "
+            "key in the Admin UI. Correlation detail: %s",
+            type(error).__name__,
+            error,
+        )
         return None
 
 
