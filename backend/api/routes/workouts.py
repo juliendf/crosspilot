@@ -12,7 +12,13 @@ from fastapi.responses import StreamingResponse
 from api.middleware.auth import get_current_user_id
 from config import get_settings
 from services.gemini_service import generate_custom_workout, generate_custom_workout_stream
-from models.workout import WorkoutRequest, GeneratedWorkout, RegenerateRequest
+from models.workout import (
+    WorkoutRequest,
+    GeneratedWorkout,
+    RegenerateRequest,
+    SaveWorkoutRequest,
+    ShareWorkoutRequest,
+)
 from services.ai_client import (
     AIInvalidResponseError,
     AINonTransientError,
@@ -22,7 +28,14 @@ from services.ai_client import (
 from services import storage_service
 from services import analytics_service
 
-from api.middleware.rate_limit import RateLimitUnavailable, check_rate_limit, regen_free_limiter
+from api.middleware.rate_limit import (
+    RateLimitUnavailable,
+    check_rate_limit,
+    regen_free_limiter,
+    save_limiter,
+    share_limiter,
+    enforce_window_limit,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -31,12 +44,6 @@ router = APIRouter(prefix="/api/workouts", tags=["workouts"])
 # Only these fields may appear in a public share payload. Never expose the
 # creator UID or any other account metadata through the unauthenticated route.
 PUBLIC_SHARE_FIELDS = frozenset(GeneratedWorkout.model_fields)
-
-
-class ShareWorkoutRequest(GeneratedWorkout):
-    """Share payload; `id` is optional because unsaved workouts have none."""
-
-    id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -480,10 +487,16 @@ async def regenerate_workout(
 
 @router.post("/save", response_model=dict)
 async def save_workout(
-    workout: GeneratedWorkout,
+    workout: SaveWorkoutRequest,
     user_id: str = Depends(get_current_user_id),
 ):
-    """Save a workout manually."""
+    """Save a workout manually.
+
+    Raises:
+        HTTPException: 429 when the caller exceeds the hourly save window,
+            503 when the rate limit backend is unavailable.
+    """
+    await enforce_window_limit(save_limiter, user_id, "workout save")
     try:
         doc_id = await asyncio.to_thread(storage_service.save_workout, user_id, workout)
         return {"id": doc_id, "status": "saved"}
@@ -513,7 +526,13 @@ async def share_workout(
     workout: ShareWorkoutRequest,
     user_id: str = Depends(get_current_user_id),
 ):
-    """Create a shareable link for a workout owned by the caller."""
+    """Create a shareable link for a workout owned by the caller.
+
+    Raises:
+        HTTPException: 429 when the caller exceeds the hourly share window,
+            503 when the rate limit backend is unavailable.
+    """
+    await enforce_window_limit(share_limiter, user_id, "workout share")
     try:
         if workout.id and workout.id != "current":
             if not storage_service.is_safe_document_id(workout.id):

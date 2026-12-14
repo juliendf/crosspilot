@@ -58,6 +58,16 @@ CHAT_WINDOW_SECONDS = 60
 BETA_CODE_MAX_REQUESTS = 5
 BETA_CODE_WINDOW_SECONDS = 900
 
+# Per-window abuse caps for the plain write endpoints. These are independent
+# of the weekly generation quota: they bound how often a single account can
+# write rows per hour, not how many workouts it may generate per week.
+SAVE_MAX_REQUESTS = 60
+SAVE_WINDOW_SECONDS = 3600
+SHARE_MAX_REQUESTS = 60
+SHARE_WINDOW_SECONDS = 3600
+FEEDBACK_MAX_REQUESTS = 10
+FEEDBACK_WINDOW_SECONDS = 3600
+
 # A chat message that invokes update_workout triggers a full workout
 # generation. That path is charged to the same weekly quota as /generate, so
 # there is no separate chat-generation counter to bypass.
@@ -406,3 +416,58 @@ regen_free_limiter = DatabaseRateLimiter(
     max_requests=FREE_REGEN_MAX_REQUESTS,
     window_seconds=FREE_REGEN_WINDOW_SECONDS,
 )
+save_limiter = DatabaseRateLimiter(
+    "workout_save",
+    max_requests=SAVE_MAX_REQUESTS,
+    window_seconds=SAVE_WINDOW_SECONDS,
+)
+share_limiter = DatabaseRateLimiter(
+    "workout_share",
+    max_requests=SHARE_MAX_REQUESTS,
+    window_seconds=SHARE_WINDOW_SECONDS,
+)
+feedback_limiter = DatabaseRateLimiter(
+    "feedback",
+    max_requests=FEEDBACK_MAX_REQUESTS,
+    window_seconds=FEEDBACK_WINDOW_SECONDS,
+)
+
+
+async def enforce_window_limit(
+    limiter: DatabaseRateLimiter, user_id: str, action: str
+) -> None:
+    """Consume one limiter slot for ``user_id`` or abort the request.
+
+    Translates the limiter's fail-closed contract into HTTP semantics: an
+    exhausted window is 429, an infrastructure failure (invalid key, database
+    outage, timeout) is 503 — the user has not necessarily exceeded anything.
+
+    Args:
+        limiter: The ``DatabaseRateLimiter`` instance enforcing the window.
+        user_id: Verified user identifier from the auth dependency.
+        action: Human-readable action name used in the error message.
+
+    Raises:
+        HTTPException: 429 when the window is exhausted, 503 when the rate
+            limit backend cannot make a reliable decision.
+    """
+    from fastapi import HTTPException, status
+
+    try:
+        allowed = await limiter.is_allowed(user_id)
+    except RateLimitUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error_code": "service_unavailable",
+                "message": "Rate limiter temporarily unavailable. Please try again.",
+            },
+        )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "error_code": "rate_limit_exceeded",
+                "message": f"Too many {action} requests. Please try again later.",
+            },
+        )

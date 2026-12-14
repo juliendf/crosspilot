@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 from enum import Enum
 from datetime import datetime
@@ -12,11 +12,15 @@ class FeedbackCategory(str, Enum):
     OTHER = "Other"
 
 class FeedbackMetadata(BaseModel):
-    browser: str
-    os: str
-    device_type: str  # mobile, tablet, desktop
-    viewport: str
-    language: str
+    """Client-supplied environment metadata; bounded and closed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    browser: str = Field(max_length=100)
+    os: str = Field(max_length=100)
+    device_type: str = Field(max_length=50)  # mobile, tablet, desktop
+    viewport: str = Field(max_length=50)
+    language: str = Field(max_length=35)
 
 class FeedbackUserContext(BaseModel):
     age: Optional[int] = None
@@ -28,6 +32,10 @@ class FeedbackUserContext(BaseModel):
     strength_background: Optional[StrengthBackground] = None
 
 class FeedbackSubmission(BaseModel):
+    """Request body for POST /api/feedback/; unknown fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
     rating: int = Field(..., ge=1, le=5)
     category: FeedbackCategory
     message: str = Field(..., min_length=10, max_length=1000)
