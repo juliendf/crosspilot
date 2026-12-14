@@ -263,8 +263,11 @@ class GeminiProvider(BaseAIProvider):
             AIClientError subclasses: On classified provider failures.
             AIInvalidResponseError: When the model answers with empty text.
         """
+        # Thinking-enabled Gemini models (2.5 / 3.x) spend thinking tokens from
+        # max_output_tokens before emitting text; 8 tokens causes them to hit
+        # MAX_TOKENS with an empty response.
         config = types.GenerateContentConfig(
-            max_output_tokens=8,
+            max_output_tokens=1024,
             system_instruction="Reply with exactly: OK",
         )
         text = await self._client.generate_content(

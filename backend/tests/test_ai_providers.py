@@ -707,6 +707,8 @@ class TestGeminiProvider:
         client.generate_content = AsyncMock(return_value="OK ")
         provider = self._provider(client)
         assert await provider.health_ping(timeout_seconds=5.0) == "OK"
+        config = client.generate_content.call_args.kwargs["config"]
+        assert config.max_output_tokens >= 1024
 
     @pytest.mark.asyncio
     async def test_health_ping_empty_raises(self):
