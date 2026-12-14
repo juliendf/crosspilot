@@ -58,6 +58,16 @@ docker exec crosspilot python -m cli prune             # delete in batches
 
 Tune the windows with the `RETENTION_*` variables — see [Environment variables](/reference/environment/#data-retention-issue-29) and [Auth & security](/self-hosting/auth-and-security/#shared-workout-links). Alternatively, set `ENABLE_STARTUP_RETENTION_CLEANUP=true` to run one pass when the container boots (failures are logged and never block startup).
 
+### Maintenance: AI key re-encryption (`cli rotate-ai-key`)
+
+The AI provider API key saved from the Admin Dashboard is encrypted at rest with a key derived from `AI_ENCRYPTION_KEY` (falling back to `SECRET_KEY`). If you rotate either secret, previously stored keys become undecryptable until you re-encrypt them:
+
+```bash
+docker exec crosspilot python -m cli rotate-ai-key --from-key <old-key> [--to-key <new-key>]
+```
+
+Run it **once** after changing the key in `.env` (before or right after restarting the container — `--to-key` defaults to the key currently set in the environment). A wrong `--from-key` fails with exit code 1 and changes nothing; there is no automatic rewrite at startup. See [Auth & security](/self-hosting/auth-and-security/#ai-key-encryption-ai_encryption_key).
+
 ## Ports
 
 - Inside the container, uvicorn listens on `${PORT:-8000}` (the `Dockerfile` CMD), so `PORT=8000` in practice.

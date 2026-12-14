@@ -12,6 +12,16 @@ revokes every active refresh token for that account.
 ``prune`` runs the retention cleanup (issue #29) on demand: expired/revoked
 refresh tokens, expired rate-limit windows, old regeneration events and
 legacy orphan shared workouts, in bounded batches.
+``rotate-ai-key`` (issue #36) re-encrypts the stored AI provider key
+(``app_settings`` row ``ai_config``) after a key rotation:
+
+    python -m cli rotate-ai-key --from-key <old-AI_ENCRYPTION_KEY-or-SECRET_KEY> \
+        [--to-key <new-AI_ENCRYPTION_KEY>]
+
+When ``--to-key`` is omitted, the key currently configured in the
+environment is used (``AI_ENCRYPTION_KEY`` falling back to ``SECRET_KEY``).
+Run it once after rotating the encryption key so previously encrypted keys
+keep working.
 """
 
 from __future__ import annotations
@@ -20,10 +30,11 @@ import argparse
 import secrets
 import string
 import sys
+from datetime import datetime, timezone
 from typing import Optional
 
 from db.session import get_db_session
-from db.models import User
+from db.models import AppSetting, User
 from services.auth_service import (
     hash_password,
     revoke_all_refresh_tokens,
@@ -100,6 +111,82 @@ def cmd_prune(dry_run: bool, batch_size: Optional[int]) -> int:
     return 0
 
 
+class _RotateDecryptError(Exception):
+    """Raised internally when --from-key cannot decrypt the stored key."""
+
+
+def cmd_rotate_ai_key(from_key: str, to_key: Optional[str]) -> int:
+    """Re-encrypt the stored AI provider key after an encryption-key rotation.
+
+    Decrypts ``app_settings.ai_config.api_key_encrypted`` with the old key
+    and re-encrypts it with the new key (``--to-key`` or, when omitted, the
+    currently configured ``AI_ENCRYPTION_KEY`` / ``SECRET_KEY``) inside a
+    single DB transaction (issued #36).
+    """
+    from config import get_settings
+    from services.ai_settings_service import AI_SETTINGS_KEY, fernet_from_secret
+
+    from_key = (from_key or "").strip()
+    if not from_key:
+        print(
+            "Error: --from-key is required (the AI_ENCRYPTION_KEY or SECRET_KEY "
+            "the stored AI API key was encrypted with).",
+            file=sys.stderr,
+        )
+        return 1
+
+    settings = get_settings()
+    new_secret = (to_key or "").strip() or settings.ai_encryption_key or settings.secret_key or ""
+    if not new_secret:
+        print(
+            "Error: no --to-key given and no AI_ENCRYPTION_KEY/SECRET_KEY is "
+            "configured in the environment.",
+            file=sys.stderr,
+        )
+        return 1
+    if len(new_secret) < 32:
+        print(
+            "Error: the new AI encryption key must be at least 32 characters.",
+            file=sys.stderr,
+        )
+        return 1
+
+    old_fernet = fernet_from_secret(from_key)
+    new_fernet = fernet_from_secret(new_secret)
+
+    try:
+        with get_db_session() as session:
+            row = session.get(AppSetting, AI_SETTINGS_KEY)
+            if row is None or not isinstance(row.value_json, dict):
+                print("No AI settings row found; nothing to re-encrypt.")
+                return 0
+            encrypted = row.value_json.get("api_key_encrypted")
+            if not isinstance(encrypted, str) or not encrypted:
+                print("AI settings row has no encrypted API key; nothing to re-encrypt.")
+                return 0
+            try:
+                plaintext = old_fernet.decrypt(encrypted.encode("utf-8")).decode("utf-8")
+            except Exception as exc:  # InvalidToken / ValueError / TypeError
+                raise _RotateDecryptError(str(exc)) from exc
+            row.value_json = {
+                **row.value_json,
+                "api_key_encrypted": new_fernet.encrypt(plaintext.encode("utf-8")).decode("utf-8"),
+            }
+            row.updated_at = datetime.now(timezone.utc)
+            # get_db_session commits on success and rolls back on error.
+    except _RotateDecryptError:
+        print(
+            "Error: decryption with --from-key failed. The stored AI API key "
+            "was not encrypted with that key (transaction rolled back, "
+            "nothing changed).",
+            file=sys.stderr,
+        )
+        return 1
+
+    print("Stored AI provider API key re-encrypted with the new key.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``python -m cli``."""
     parser = argparse.ArgumentParser(prog="cli", description="CrossPilot user management")
@@ -129,6 +216,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Rows per DELETE batch (overrides RETENTION_BATCH_SIZE)",
     )
 
+    p_rotate = sub.add_parser(
+        "rotate-ai-key",
+        help="Re-encrypt the stored AI provider key after rotating the encryption key",
+    )
+    p_rotate.add_argument(
+        "--from-key",
+        required=True,
+        help="Previous AI_ENCRYPTION_KEY (or SECRET_KEY) the stored key was encrypted with",
+    )
+    p_rotate.add_argument(
+        "--to-key",
+        default=None,
+        help="New AI_ENCRYPTION_KEY (default: the AI_ENCRYPTION_KEY/SECRET_KEY from the environment)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "reset-password":
@@ -143,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Error: --batch-size must be >= 1.", file=sys.stderr)
             return 1
         return cmd_prune(dry_run=args.dry_run, batch_size=args.batch_size)
+    if args.command == "rotate-ai-key":
+        return cmd_rotate_ai_key(args.from_key, args.to_key)
     return 2
 
 

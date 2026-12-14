@@ -54,6 +54,7 @@ CONFIG_ENV_KEYS = [
     "AI_SUPPORTS_JSON_MODE",
     "AI_SUPPORTS_TOOLS",
     "ALLOW_UI_AI_CONFIG",
+    "AI_ENCRYPTION_KEY",
     "ALLOWED_ORIGINS",
     "PUBLIC_BASE_URL",
     "STATIC_DIR",
@@ -288,6 +289,41 @@ class TestValidateStartup:
             and record.levelno == logging.WARNING
             for record in caplog.records
         )
+
+
+class TestAiEncryptionKey:
+    """AI_ENCRYPTION_KEY parsing and validation (issue #36)."""
+
+    def test_unset_defaults_to_none(self):
+        settings = fresh_settings()
+        assert settings.ai_encryption_key is None
+
+    def test_value_is_trimmed_and_empty_becomes_none(self):
+        assert fresh_settings(AI_ENCRYPTION_KEY="   ").ai_encryption_key is None
+        assert fresh_settings(AI_ENCRYPTION_KEY="  abc  ").ai_encryption_key == "abc"
+
+    def test_development_short_key_allowed(self):
+        settings = fresh_settings(ENVIRONMENT="development", AI_ENCRYPTION_KEY="short")
+        assert settings.ai_encryption_key == "short"
+
+    def test_production_short_key_raises(self):
+        with configure_env(
+            ENVIRONMENT="production",
+            AUTH_MODE="none",
+            ALLOW_INSECURE_SINGLE_USER="true",
+            AI_ENCRYPTION_KEY="too-short",
+        ):
+            with pytest.raises(ValueError):
+                get_settings()
+
+    def test_production_valid_key_passes(self):
+        settings = fresh_settings(
+            ENVIRONMENT="production",
+            AUTH_MODE="none",
+            ALLOW_INSECURE_SINGLE_USER="true",
+            AI_ENCRYPTION_KEY="k" * 32,
+        )
+        assert settings.ai_encryption_key == "k" * 32
 
 
 class TestPublicBaseUrl:

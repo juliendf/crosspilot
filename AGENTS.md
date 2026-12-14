@@ -12,7 +12,7 @@ Stack: React 18 + Vite + Tailwind frontend, FastAPI + Python backend, SQLAlchemy
 backend/
 ├── main.py                        # App init, CORS, static SPA serving, router registration
 ├── config.py                      # Typed Settings from env vars (single source of config)
-├── cli.py                         # Management CLI (reset-password, promote-admin, prune)
+├── cli.py                         # Management CLI (reset-password, promote-admin, prune, rotate-ai-key)
 ├── api/
 │   ├── routes/                    # HTTP endpoints (config, auth, workouts, chat, users, admin, wods, feedback, training_plans, training_plan_sessions)
 │   ├── middleware/auth.py         # Local JWT bearer verification (AUTH_MODE=none bypasses it)
@@ -102,6 +102,8 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 | PATCH | `/api/training-plan/{id}/sessions/{sid}` | Update session status, perceived difficulty and notes; sets `completedAt` and recomputes `completedSessionsCount` |
 
 Admin, WODs and feedback routers live under `/api/admin` (incl. `GET/PUT /api/admin/ai-settings`, `POST /api/admin/ai-settings/test` and `POST /api/admin/ai-settings/models`, gated by `ALLOW_UI_AI_CONFIG`), `/api/wods` and `/api/feedback`. Health endpoints: `GET /readyz` (unauthenticated readiness with database check, used by the container healthcheck), `GET /healthz` and `GET /health` (legacy alias, basic liveness).
+
+AI key encryption: the provider API key saved in the admin dashboard is encrypted at rest (Fernet, SHA-256 -> urlsafe base64) with a key derived from `AI_ENCRYPTION_KEY` when set, falling back explicitly to `SECRET_KEY` (warning logged once in production). Rotating either secret makes stored AI keys undecryptable; re-encrypt with `python -m cli rotate-ai-key --from-key <previous-key> [--to-key <new-key>]` — never rewrite production rows at startup.
 
 ## Documentation Sync (Mandatory in Same PR)
 

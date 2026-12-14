@@ -117,6 +117,19 @@ def _get_choice(
     return value
 
 
+def _get_optional_secret(name: str) -> Optional[str]:
+    """Read a secret env var, stripping whitespace; empty/unset becomes None.
+
+    Args:
+        name: Environment variable name.
+
+    Returns:
+        The trimmed value, or ``None`` when unset or empty.
+    """
+    value = os.getenv(name, "").strip()
+    return value or None
+
+
 def _get_public_base_url(raw: str) -> Optional[str]:
     """Normalize the PUBLIC_BASE_URL env var into an absolute base URL or None.
 
@@ -177,6 +190,10 @@ class Settings(BaseModel):
     cookie_secure: bool = False
 
     # --- AI provider ---
+    # Optional dedicated encryption key for stored AI provider keys
+    # (app_settings.ai_config). Falls back to SECRET_KEY when unset so
+    # existing deployments keep working; issue #36 separates the two secrets.
+    ai_encryption_key: Optional[str] = None
     ai_provider: Literal["gemini", "openai_compatible"] = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
@@ -268,6 +285,7 @@ class Settings(BaseModel):
                 "AI_SUPPORTS_TOOLS", "auto", ("auto", "true", "false")
             ),
             allow_ui_ai_config=_get_bool("ALLOW_UI_AI_CONFIG", True),
+            ai_encryption_key=_get_optional_secret("AI_ENCRYPTION_KEY"),
             retention_refresh_tokens_days=_get_int(
                 "RETENTION_REFRESH_TOKENS_DAYS", 7
             ),
@@ -297,6 +315,7 @@ class Settings(BaseModel):
         )
         settings._validate_allowed_origins()
         settings._validate_retention()
+        settings._validate_ai_encryption_key()
         return settings
 
     def _validate_allowed_origins(self) -> None:
@@ -316,6 +335,26 @@ class Settings(BaseModel):
             raise ValueError(
                 "ALLOWED_ORIGINS must not contain '*' in production. List "
                 "explicit origins, e.g. ALLOWED_ORIGINS=https://crosspilot.example.com"
+            )
+
+    def _validate_ai_encryption_key(self) -> None:
+        """Require a full-strength AI_ENCRYPTION_KEY in production.
+
+        The AI encryption key protects stored provider API keys; a weak value
+        would undo the key-separation work of issue #36. Like SECRET_KEY, it
+        must be at least 32 characters when set in production. Development has
+        no minimum so tests and local runs stay friction-free.
+
+        Raises:
+            ValueError: In production when AI_ENCRYPTION_KEY is set but
+                shorter than 32 characters.
+        """
+        if self.environment != "production" or self.ai_encryption_key is None:
+            return
+        if len(self.ai_encryption_key) < 32:
+            raise ValueError(
+                "AI_ENCRYPTION_KEY must be at least 32 characters in production. "
+                'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
             )
 
     def _validate_retention(self) -> None:

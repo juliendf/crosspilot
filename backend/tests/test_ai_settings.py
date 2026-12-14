@@ -1,16 +1,18 @@
 """Phase 4 tests: DB-backed AI settings, admin endpoints and provider routing."""
 
 import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
-from config import reset_settings_cache
+from config import get_settings, reset_settings_cache
 from db.models import AppSetting
 from db.session import get_db_session
 from services import ai_settings_service, gemini_service, training_plan_service
+from tests.test_config import configure_env
 from services.ai_settings_service import (
     AI_SETTINGS_KEY,
     decrypt_api_key,
@@ -127,6 +129,97 @@ class TestEncryption:
 
     def test_decrypt_garbage_returns_none(self):
         assert decrypt_api_key("not-a-fernet-token") is None
+
+    # -- issue #36: AI_ENCRYPTION_KEY separation ---------------------------
+
+    def test_ai_encryption_key_overrides_secret_key(self, monkeypatch):
+        """AI_ENCRYPTION_KEY wins; rotating SECRET_KEY keeps AI keys working."""
+        monkeypatch.setenv("SECRET_KEY", "old-secret-" + "s" * 24)
+        monkeypatch.setenv("AI_ENCRYPTION_KEY", "a" * 40)
+        reset_settings_cache()
+        try:
+            token = encrypt_api_key("sk-abc")
+
+            monkeypatch.setenv("SECRET_KEY", "new-secret-" + "t" * 24)
+            reset_settings_cache()
+            assert decrypt_api_key(token) == "sk-abc"
+        finally:
+            monkeypatch.delenv("SECRET_KEY", raising=False)
+            monkeypatch.delenv("AI_ENCRYPTION_KEY", raising=False)
+            reset_settings_cache()
+
+    def test_fallback_to_secret_key_when_ai_key_unset(self, monkeypatch):
+        """Without AI_ENCRYPTION_KEY the SECRET_KEY derivation is used."""
+        monkeypatch.setenv("SECRET_KEY", "s" * 40)
+        monkeypatch.delenv("AI_ENCRYPTION_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            token = encrypt_api_key("sk-abc")
+            assert decrypt_api_key(token) == "sk-abc"
+            secret = get_settings().secret_key
+            cross = ai_settings_service.fernet_from_secret(secret).encrypt(b"cross-check")
+            assert ai_settings_service._fernet().decrypt(cross) == b"cross-check"
+        finally:
+            monkeypatch.delenv("SECRET_KEY", raising=False)
+            reset_settings_cache()
+
+    def test_secret_key_token_fails_once_ai_key_is_set(self, monkeypatch):
+        """A key encrypted under SECRET_KEY is NOT decryptable with AI_ENCRYPTION_KEY."""
+        monkeypatch.setenv("SECRET_KEY", "s" * 40)
+        monkeypatch.delenv("AI_ENCRYPTION_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            token = encrypt_api_key("sk-abc")
+            monkeypatch.setenv("AI_ENCRYPTION_KEY", "a" * 40)
+            reset_settings_cache()
+            assert decrypt_api_key(token) is None
+        finally:
+            monkeypatch.delenv("SECRET_KEY", raising=False)
+            monkeypatch.delenv("AI_ENCRYPTION_KEY", raising=False)
+            reset_settings_cache()
+
+    def test_decrypt_failure_logs_actionable_error(self, caplog):
+        with caplog.at_level(logging.ERROR):
+            decrypt_api_key("not-a-fernet-token")
+        messages = [record.message for record in caplog.records]
+        assert any("rotate-ai-key" in message for message in messages)
+        assert any("AI_ENCRYPTION_KEY" in message for message in messages)
+
+
+class TestProductionFallbackWarning:
+    """The SECRET_KEY fallback is announced once in production."""
+
+    @pytest.fixture
+    def _reset_fallback_flag(self):
+        ai_settings_service._ai_key_fallback_warned = False
+        yield
+        ai_settings_service._ai_key_fallback_warned = False
+
+    def test_production_fallback_warns_once(self, monkeypatch, caplog, _reset_fallback_flag):
+        with configure_env(
+            ENVIRONMENT="production",
+            SECRET_KEY="s" * 40,
+        ):
+            with caplog.at_level(logging.WARNING):
+                ai_settings_service._fernet()
+                ai_settings_service._fernet()
+        warnings = [
+            record
+            for record in caplog.records
+            if record.levelno >= logging.WARNING and "AI_ENCRYPTION_KEY" in record.message
+        ]
+        assert len(warnings) == 1
+        assert "SECRET_KEY" in warnings[0].message
+
+    def test_development_fallback_stays_quiet(self, monkeypatch, caplog, _reset_fallback_flag):
+        with configure_env(ENVIRONMENT="development", SECRET_KEY="s" * 40):
+            with caplog.at_level(logging.WARNING):
+                ai_settings_service._fernet()
+        assert not [
+            record
+            for record in caplog.records
+            if record.levelno >= logging.WARNING and "AI_ENCRYPTION_KEY" in record.message
+        ]
 
 
 # ---------------------------------------------------------------------------
