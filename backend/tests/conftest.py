@@ -218,6 +218,26 @@ def mock_storage():
     fake_module.is_safe_document_id = MagicMock(return_value=True)
     fake_module.list_regeneration_events_by_session = regen_events_mock
 
+    def _reserve_regeneration_attempt(
+        *, session_id: str, user_id: str, preset=None, intensity=0
+    ):
+        """Mimic the atomic reservation using the configured event fixture."""
+        events = regen_events_mock.return_value or []
+        used = sum(
+            1
+            for event in events
+            if isinstance(event, dict)
+            and event.get("userId") == user_id
+            and event.get("isRegeneration") is True
+        )
+        next_attempt = used + 1
+        return next_attempt if next_attempt <= 2 else None
+
+    fake_module.reserve_regeneration_attempt = MagicMock(
+        side_effect=_reserve_regeneration_attempt
+    )
+    fake_module.release_regeneration_attempt = MagicMock(return_value=None)
+
     patches = [
         # --- workouts.py uses `from services import storage_service` ---
         # So we replace the module attribute on the routes module

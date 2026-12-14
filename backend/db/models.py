@@ -38,6 +38,7 @@ from sqlalchemy import (
     String,
     Text,
     JSON,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -276,6 +277,21 @@ class RegenerationEvent(Base):
 
     __table_args__ = (
         Index("ix_regeneration_events_flag_created", "is_regeneration", "created_at"),
+        # Business cap for regeneration: one row per (session, user, attempt).
+        # Attempt numbers are allocated by insertion, so this partial unique
+        # index is what makes the two-regeneration cap atomic under concurrency.
+        # It is partial (regenerations only) because initial generations all
+        # carry attempt_number 0 and may legitimately be logged more than once
+        # for the same client session id.
+        Index(
+            "uq_regeneration_events_session_attempt",
+            "session_id",
+            "user_id",
+            "attempt_number",
+            unique=True,
+            sqlite_where=text("is_regeneration"),
+            postgresql_where=text("is_regeneration"),
+        ),
     )
 
 

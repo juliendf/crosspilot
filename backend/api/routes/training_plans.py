@@ -33,15 +33,16 @@ from models.training_plan import (
     TrainingPlanSummary,
 )
 from services import storage_service
+from services.storage_training_plans import (
+    FREE_TIER_ACTIVE_PLAN_LIMIT,
+    UNLIMITED_PLAN_TIERS,
+    ActivePlanLimitReached,
+)
 from services.training_plan_service import generate_training_plan_skeleton
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/training-plan", tags=["training-plan"])
-
-# Free tier: one active plan at a time. Premium/elite: unlimited.
-FREE_TIER_ACTIVE_PLAN_LIMIT = 1
-UNLIMITED_PLAN_TIERS = frozenset({"premium", "elite"})
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +248,20 @@ async def generate_training_plan(
 
     try:
         return await asyncio.to_thread(storage_service.save_training_plan, user_id, draft)
+    except ActivePlanLimitReached as exc:
+        # The atomic in-transaction re-check lost to a concurrent creation, or
+        # saw a plan the pre-check missed (issue #25).
+        logger.info("Active plan limit hit at insertion for user %s: %s", user_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "active_plan_limit_reached",
+                "message": (
+                    "Free tier allows one active training plan. "
+                    "Complete or delete your current plan, or upgrade to build another."
+                ),
+            },
+        ) from exc
     except Exception as exc:
         logger.exception("Error saving training plan for user %s", user_id)
         raise HTTPException(

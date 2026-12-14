@@ -10,7 +10,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 |--------|-------|
 | Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
 | Test files | 33 |
-| Total tests | 999 |
+| Total tests | 1007 |
 | Runtime | ~9s |
 | Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
 | Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |

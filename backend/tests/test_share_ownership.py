@@ -256,7 +256,9 @@ class TestMigration0005:
         command.upgrade(cfg, "head")
         assert "owner_id" in _columns()
 
-        command.downgrade(cfg, "-1")
+        # Pin the target revision: head may move past 0005 (e.g. 0006), so
+        # `-1` would no longer exercise this migration's downgrade.
+        command.downgrade(cfg, "0004")
         assert "owner_id" not in _columns()
 
         command.upgrade(cfg, "head")

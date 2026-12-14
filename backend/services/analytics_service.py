@@ -35,7 +35,7 @@ from models.analytics import (
 logger = logging.getLogger(__name__)
 
 # Intensity band thresholds (matches the spec: low 0–3, medium 4–6, high 7–10)
-def _intensity_band(intensity: int) -> str:
+def intensity_band(intensity: int) -> str:
     """Map a 0–10 intensity value to a named band."""
     if intensity <= 3:
         return "low"
@@ -66,7 +66,7 @@ def log_generation_event(
         preset: The training preset ID (e.g. "running", "stations"), or None.
         intensity: Raw 0–10 intensity value from the request.
     """
-    band = _intensity_band(intensity)
+    band = intensity_band(intensity)
     preset_key = preset or "none"
 
     try:
