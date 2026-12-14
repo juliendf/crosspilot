@@ -136,12 +136,12 @@ const WorkoutChat: React.FC<WorkoutChatProps> = ({ workoutData, chatKey: CHAT_KE
         }
     }, [CHAT_KEY, messages, pendingProposal, isStreaming]);
 
-    // Auto-scroll to bottom on new messages
+    // Auto-scroll to bottom on new messages, thinking indicator, or confirmation proposal
     useEffect(() => {
         if (chatContainerRef.current) {
             chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
         }
-    }, [messages, isThinking]);
+    }, [messages, isThinking, pendingProposal]);
 
     // Debounce draft input persistence to sessionStorage
     useEffect(() => {
