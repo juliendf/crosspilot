@@ -559,6 +559,68 @@ class TestHealthPing:
         with pytest.raises(AIInvalidResponseError):
             await provider.health_ping(timeout_seconds=5.0)
 
+    @pytest.mark.asyncio
+    async def test_ping_swaps_to_max_completion_tokens_when_rejected(self):
+        seen_payloads = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            seen_payloads.append(body)
+            if "max_tokens" in body:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+                            "code": "unsupported_parameter",
+                        }
+                    },
+                )
+            return httpx.Response(200, json=_completion("OK"))
+
+        provider = _make_provider(handler)
+        assert await provider.health_ping(timeout_seconds=5.0) == "OK"
+        assert len(seen_payloads) == 2
+        assert "max_tokens" in seen_payloads[0]
+        assert "max_tokens" not in seen_payloads[1]
+        assert seen_payloads[1]["max_completion_tokens"] >= 1024
+
+    @pytest.mark.asyncio
+    async def test_stream_json_drops_temperature_when_rejected(self):
+        seen_payloads = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            seen_payloads.append(body)
+            if "temperature" in body:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "Unsupported value: 'temperature' does not support 0.85 with this model.",
+                            "code": "unsupported_value",
+                        }
+                    },
+                )
+            sse = (
+                'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"}}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(200, text=sse)
+
+        provider = _make_provider(handler)
+        chunks = [
+            c
+            async for c in provider.stream_json(
+                "hi", system_instruction="sys", temperature=0.85, timeout_seconds=5.0
+            )
+        ]
+        assert "".join(chunks) == '{"ok":true}'
+        assert len(seen_payloads) == 2
+        assert seen_payloads[0]["temperature"] == 0.85
+        assert "temperature" not in seen_payloads[1]
+        assert "response_format" in seen_payloads[1]
+
 
 def request_auth(seen):
     return seen is not None
