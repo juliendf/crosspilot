@@ -41,6 +41,12 @@ USER appuser
 
 EXPOSE 8000
 
+# Single migration entry point: the container CMD runs `alembic upgrade head`
+# before uvicorn starts. AUTO_MIGRATE (FastAPI lifespan) stays true by default
+# for bare-metal `uvicorn main:app` runs, but is disabled in the container so
+# the lifespan does not run the same migrations a second time.
+ENV AUTO_MIGRATE=false
+
 # Trust loopback proxies only by default. Operators fronting CrossPilot with a
 # reverse proxy over a Docker bridge network (Traefik/Caddy/Nginx container)
 # must set FORWARDED_ALLOW_IPS to the proxy's IP or CIDR so uvicorn's

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional, Sequence, Type
 
 from sqlalchemy import tuple_
@@ -43,6 +43,7 @@ from db.models import (
     SharedWorkout,
 )
 from db.session import get_db_session
+from services.storage_helpers import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +77,6 @@ class RetentionReport:
             "shared_workouts_legacy": self.shared_workouts_legacy,
             "shared_workouts_owned": self.shared_workouts_owned,
         }
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _delete_in_batches(
@@ -165,7 +162,7 @@ def run_retention_cleanup(
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
 
-    now = now or _utcnow()
+    now = now or utc_now()
     report = RetentionReport(dry_run=dry_run)
 
     with get_db_session() as session:

@@ -61,8 +61,8 @@ class User(Base):
     email: Mapped[Optional[str]] = mapped_column(
         String(320), unique=True, nullable=True, index=True
     )
-    # Populated in Phase 2 (local auth); nullable during the Firebase
-    # transition so auto-upserted profile rows stay valid.
+    # Populated at registration (local auth); nullable so auto-upserted
+    # profile rows created without a password stay valid.
     password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     name: Mapped[str] = mapped_column(String(100), default="Athlete")
     fitness_level: Mapped[str] = mapped_column(String(32), default="Intermediate")
@@ -224,7 +224,7 @@ class Feedback(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     # No FK: delete_user_data removes feedback rows explicitly, which keeps
-    # anonymous feedback retention behaviour identical to Firestore.
+    # anonymous feedback retention behaviour unchanged.
     user_id: Mapped[str] = mapped_column(String(128), index=True)
     rating: Mapped[int] = mapped_column(Integer)
     category: Mapped[str] = mapped_column(String(64))

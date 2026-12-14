@@ -1,5 +1,4 @@
 import asyncio
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +7,7 @@ from models.wods import WOD, WODCreate, WODCreateRequest
 from models.user import UserProfile
 from api.deps import get_current_admin
 from api.middleware.auth import get_current_user_id
-from services.storage_helpers import local_today
+from services.storage_helpers import local_today, utc_now
 from services.storage_service import save_wod, get_wod_by_date, get_recent_wods, get_user_profile, delete_wod_service
 
 router = APIRouter()
@@ -26,7 +25,7 @@ async def create_wod(
         "date": wod_request.date,
         "workout": wod_request.workout.model_dump(),
         "created_by": admin_profile.id,
-        "created_at": datetime.utcnow()
+        "created_at": utc_now()
     }
     
     wod_id = await asyncio.to_thread(save_wod, wod_data)

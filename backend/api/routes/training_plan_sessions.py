@@ -170,10 +170,10 @@ async def generate_plan_session_workout(
     """Generate the full workout for one plan session, with caching.
 
     Args:
-        plan_id: Plan document id.
-        session_id: Session document id (e.g. ``w1_d2``).
+        plan_id: Plan id.
+        session_id: Session id (e.g. ``w1_d2``).
         request: ``forceRegenerate`` bypasses the cached workout.
-        user_id: Authenticated Firebase UID.
+        user_id: Authenticated local user id.
 
     Returns:
         The session with its workout; ``cached=True`` when returned from
@@ -251,10 +251,10 @@ async def update_plan_session(
     """Record completion status and perceived difficulty for one session.
 
     Args:
-        plan_id: Plan document id.
-        session_id: Session document id (e.g. ``w1_d2``).
+        plan_id: Plan id.
+        session_id: Session id (e.g. ``w1_d2``).
         request: Status, perceived difficulty and/or notes (at least one).
-        user_id: Authenticated Firebase UID.
+        user_id: Authenticated local user id.
 
     Returns:
         The updated session with the recomputed plan counters.

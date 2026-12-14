@@ -1,6 +1,5 @@
 import asyncio
 import logging
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -9,6 +8,7 @@ from api.middleware.auth import get_current_user_id
 from api.middleware.rate_limit import feedback_limiter, enforce_window_limit
 from models.feedback import FeedbackSubmission, FeedbackRecord, FeedbackUserContext
 from models.user import UserProfile
+from services.storage_helpers import utc_now
 from services.storage_service import save_feedback, get_all_feedback, get_user_profile
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ async def submit_feedback(
             message=submission.message,
             metadata=submission.metadata,
             user_context=user_context,
-            created_at=datetime.utcnow(),
+            created_at=utc_now(),
             read=False
         )
         

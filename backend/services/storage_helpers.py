@@ -88,7 +88,7 @@ def iso_utc(value: Optional[datetime]) -> Optional[str]:
 def ensure_user_exists(session, user_id: str) -> User:
     """Upsert a minimal ``users`` row before inserting child records.
 
-    Firebase UIDs may reach workout/plan writes without having hit
+    User ids may reach workout/plan writes without having hit
     ``/profile`` first; auto-creating the parent row keeps the
     ``ON DELETE CASCADE`` foreign keys functional.
 

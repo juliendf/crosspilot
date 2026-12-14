@@ -180,7 +180,7 @@ class TestDeleteUser:
 
     async def test_delete_user_service_failure(self, admin_client, mock_admin_service):
         """Unhandled exception in delete propagates (admin route has no try/except)."""
-        mock_admin_service.delete_user.side_effect = Exception("Firestore error")
+        mock_admin_service.delete_user.side_effect = Exception("storage error")
 
-        with pytest.raises(Exception, match="Firestore error"):
+        with pytest.raises(Exception, match="storage error"):
             await admin_client.delete("/api/admin/users/user-err")
