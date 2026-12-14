@@ -686,12 +686,20 @@ class TestStreamContextErrors:
 
 
 class TestGeminiProvider:
-    def _provider(self, client=None):
+    def _provider(self, client=None, timeout_seconds=5.0):
         from services.providers.gemini_provider import GeminiProvider
 
         return GeminiProvider(
-            api_key="key", model="gemini-test", timeout_seconds=5.0, client=client
+            api_key="key", model="gemini-test", timeout_seconds=timeout_seconds, client=client
         )
+
+    def test_sdk_client_sets_transport_timeout(self):
+        """The SDK client carries an http_options timeout in milliseconds."""
+        provider = self._provider(timeout_seconds=12.0)
+        with patch("services.providers.gemini_provider.genai.Client", return_value=MagicMock()) as client_cls:
+            provider._sdk_client()
+        kwargs = client_cls.call_args.kwargs
+        assert kwargs["http_options"].timeout == 12000
 
     @pytest.mark.asyncio
     async def test_health_ping_success(self):

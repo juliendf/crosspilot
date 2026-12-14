@@ -65,7 +65,14 @@ class GeminiProvider(BaseAIProvider):
         self._client = client or GeminiClient()
 
     def _sdk_client(self) -> genai.Client:
-        return genai.Client(api_key=self.api_key)
+        # Transport-level deadline (milliseconds in google-genai) so a stalled
+        # HTTP connection actually aborts instead of blocking a worker thread.
+        return genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(
+                timeout=max(1, int(round(self.timeout_seconds * 1000)))
+            ),
+        )
 
     # ------------------------------------------------------------------
     # BaseAIProvider: non-streaming JSON generation
