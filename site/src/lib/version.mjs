@@ -3,7 +3,7 @@
  * and the docs header. The source of truth is the GitHub release, not
  * package.json.
  *
- * Fallbacks: APP_VERSION (set by CI or a local override), then 1.0.0.
+ * Fallbacks: APP_VERSION (set by CI or a local override), then 0.1.0.
  * A network failure or a repo with no releases must never fail a build.
  */
 
@@ -28,6 +28,6 @@ async function fetchLatestRelease() {
 }
 
 export async function appVersion() {
-  cached ??= (await fetchLatestRelease()) || process.env.APP_VERSION || "1.0.0";
+  cached ??= (await fetchLatestRelease()) || process.env.APP_VERSION || "0.1.0";
   return cached;
 }
