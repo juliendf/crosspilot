@@ -277,6 +277,27 @@ def reset_rate_limit_breaker_between_tests():
     yield
 
 
+@pytest.fixture(autouse=True)
+def reset_ai_config_cache_between_tests():
+    """Keep the async AI-config TTL cache from leaking across tests.
+
+    The cache is invalidated by ``save_ai_settings()``/reset in production;
+    the blanket reset here guarantees isolation even for tests that write
+    ``app_settings`` rows directly or rotate environment variables.
+    """
+    try:
+        from services.ai_settings_service import invalidate_ai_config_cache
+
+        invalidate_ai_config_cache()
+    except Exception:
+        pass
+    yield
+    try:
+        invalidate_ai_config_cache()
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Settings-mode fixtures
 #
