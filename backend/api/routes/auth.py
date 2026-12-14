@@ -30,6 +30,16 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 login_limiter = DatabaseRateLimiter("login", 10, 300)
 
+# Registration abuse protection: 5 attempts per hour keyed independently by
+# client IP (transport-level peer address) and normalized email, so flooding
+# one address from many IPs (or one IP with many addresses) is capped.
+REGISTER_MAX_REQUESTS = 5
+REGISTER_WINDOW_SECONDS = 3600
+
+register_limiter = DatabaseRateLimiter(
+    "register", REGISTER_MAX_REQUESTS, REGISTER_WINDOW_SECONDS
+)
+
 
 def _set_refresh_cookie(response: Response, raw_token: str) -> None:
     """Attach the HttpOnly refresh cookie to the response."""
@@ -92,17 +102,58 @@ async def _consume_login_slot(key: str) -> None:
         )
 
 
+async def _consume_register_slot(key: str) -> None:
+    """Consume one registration-limiter slot for ``key``.
+
+    Raises:
+        HTTPException: 429 when the window is exhausted; 503 on limiter
+            infrastructure failure (fail closed).
+    """
+    try:
+        allowed = await register_limiter.is_allowed(key)
+    except RateLimitUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service temporarily unavailable",
+        )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts. Try again later.",
+        )
+
+
+def _client_ip(request: Request) -> str:
+    """Return the transport-level client address for rate-limit keying.
+
+    Only the ASGI ``request.client`` peer address is trusted: the
+    ``X-Forwarded-For`` header is attacker-controlled unless a trusted
+    reverse proxy normalizes it upstream, so it is never used here.
+    Deployments behind a proxy should rely on real-IP middlewares that
+    rewrite ``request.client`` from a trusted source.
+    """
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/register", response_model=AuthResponse)
-async def register(payload: RegisterRequest, response: Response) -> AuthResponse:
+async def register(
+    payload: RegisterRequest, request: Request, response: Response
+) -> AuthResponse:
     """Create a new account and start an authenticated session.
+
+    Rate-limited via ``DatabaseRateLimiter("register", 5, 3600)`` keyed both
+    by the normalized email and by the client IP address.
 
     Returns:
         AuthResponse with the access token and public user fields.
 
     Raises:
         HTTPException: 403 registration locked / invalid invite code; 409
-            duplicate email.
+            duplicate email; 429 too many attempts; 503 limiter unavailable.
     """
+    email = payload.email.strip().lower()
+    await _consume_register_slot(f"register:ip:{_client_ip(request)}")
+    await _consume_register_slot(f"register:email:{email}")
     user, refresh_token = await asyncio.to_thread(
         auth_service.register_user,
         payload.email,

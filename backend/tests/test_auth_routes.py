@@ -14,16 +14,19 @@ Covers:
     - backend/cli.py reset-password / promote-admin
 """
 
+import asyncio
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient, ASGITransport
+from starlette.requests import Request as StarletteRequest
 from unittest.mock import AsyncMock, patch
 
 from config import get_settings, reset_settings_cache
-from db.models import RefreshToken, User
+from db.models import AppSetting, RefreshToken, User
 from db.session import get_db_session
 from main import app
 from services import auth_service
+from services.auth_service import BOOTSTRAP_ADMIN_SETTING_KEY
 
 pytestmark = pytest.mark.usefixtures("test_database")
 
@@ -122,7 +125,8 @@ class TestRegister:
     async def test_admin_email_is_promoted(self, auth_env):
         auth_env.admin_email = "boss@crosspilot.app"
         async with await _client() as ac:
-            # The first user still takes the admin slot first
+            # The first registrant is NOT bootstrapped as admin when
+            # ADMIN_EMAIL is configured; only the matching address is.
             await ac.post("/api/auth/register", json=REGISTER_BODY)
             response = await ac.post("/api/auth/register", json={
                 "email": "boss@crosspilot.app",
@@ -173,6 +177,218 @@ class TestRegister:
                 "name": "Shorty",
             })
         assert response.status_code == 422
+
+    async def test_duplicate_email_skips_argon2_hash(self, auth_env):
+        """Duplicate registrations must not burn Argon2id CPU (DoS guard)."""
+        async with await _client() as ac:
+            await ac.post("/api/auth/register", json=REGISTER_BODY)
+
+        with patch("services.auth_service.hash_password") as mock_hash:
+            with pytest.raises(HTTPException) as exc_info:
+                auth_service.register_user(
+                    "ATHLETE@example.com", "another-password", "Copycat"
+                )
+
+        assert exc_info.value.status_code == 409
+        mock_hash.assert_not_called()
+
+
+class TestRegisterBootstrapAdmin:
+    """Bootstrap-admin race safety and ADMIN_EMAIL semantics."""
+
+    async def test_admin_email_set_first_registrant_is_user(self, auth_env):
+        """With ADMIN_EMAIL configured, the first non-matching registrant
+        gets role=user while the ADMIN_EMAIL address gets role=admin."""
+        auth_env.admin_email = "boss@crosspilot.app"
+        async with await _client() as ac:
+            first = await ac.post("/api/auth/register", json=REGISTER_BODY)
+            boss = await ac.post("/api/auth/register", json={
+                "email": "BOSS@crosspilot.app",  # case-insensitive match
+                "password": "another-password",
+                "name": "Boss",
+            })
+
+        assert first.status_code == 200
+        assert first.json()["user"]["role"] == "user"
+        assert boss.json()["user"]["role"] == "admin"
+
+    async def test_concurrent_registrations_produce_single_bootstrap_admin(
+        self, auth_env
+    ):
+        """asyncio.gather() of parallel registrations yields exactly one
+        bootstrap admin, even though every signup passes a "no users yet"
+        style pre-check window."""
+        async def _register(i: int):
+            return await asyncio.to_thread(
+                auth_service.register_user,
+                f"racer-{i}@example.com",
+                f"password-{i}-abcdefgh",
+                f"Racer {i}",
+            )
+
+        results = await asyncio.gather(
+            *[_register(i) for i in range(8)], return_exceptions=True
+        )
+
+        failures = [r for r in results if isinstance(r, Exception)]
+        assert failures == []
+        with get_db_session() as session:
+            admins = session.query(User).filter(User.role == "admin").all()
+            marker = (
+                session.query(AppSetting)
+                .filter(AppSetting.key == BOOTSTRAP_ADMIN_SETTING_KEY)
+                .one_or_none()
+            )
+        assert len(admins) == 1
+        assert marker is not None
+
+    async def test_bootstrap_slot_not_re_granted_after_admin_deletion(
+        self, auth_env
+    ):
+        """The marker persists: deleting the bootstrap admin does not hand
+        the admin role to the next registrant."""
+        async with await _client() as ac:
+            await ac.post("/api/auth/register", json=REGISTER_BODY)
+        with get_db_session() as session:
+            user = session.query(User).filter(
+                User.email == "athlete@example.com"
+            ).one()
+            session.delete(user)  # refresh tokens cascade
+
+        async with await _client() as ac:
+            response = await ac.post("/api/auth/register", json={
+                "email": "next@example.com",
+                "password": "another-password",
+                "name": "Next",
+            })
+        assert response.json()["user"]["role"] == "user"
+
+    async def test_upgraded_instance_with_existing_users_gets_no_bootstrap(
+        self, auth_env
+    ):
+        """Regression: a v0.1.0 database with users but no marker row must
+        never promote the next registrant to admin."""
+        with get_db_session() as session:
+            session.add(
+                User(
+                    id="legacy-user-1",
+                    email="legacy-admin@example.com",
+                    password_hash=None,
+                    name="Legacy Admin",
+                    tier="free",
+                    role="admin",
+                    beta_approved=True,
+                )
+            )
+            assert (
+                session.query(AppSetting)
+                .filter(AppSetting.key == BOOTSTRAP_ADMIN_SETTING_KEY)
+                .one_or_none()
+                is None
+            )
+
+        assert auth_env.admin_email == ""
+        user, _token = auth_service.register_user(
+            "newcomer@example.com", "another-password", "Newcomer"
+        )
+
+        assert user.role.value == "user"
+        with get_db_session() as session:
+            # The legacy instance never becomes "bootstrapable" again.
+            assert (
+                session.query(AppSetting)
+                .filter(AppSetting.key == BOOTSTRAP_ADMIN_SETTING_KEY)
+                .one_or_none()
+                is None
+            )
+
+
+class TestRegisterRateLimit:
+    """POST /api/auth/register rate limiting (IP + email, fail closed)."""
+
+    @staticmethod
+    async def _client_from_ip(host: str) -> AsyncClient:
+        transport = ASGITransport(app=app, client=(host, 12345))
+        return AsyncClient(transport=transport, base_url="http://test")
+
+    async def test_rate_limited_by_ip_returns_429(self, auth_env):
+        """More than REGISTER_MAX_REQUESTS signups from one IP get 429."""
+        from api.middleware.rate_limit import DatabaseRateLimiter
+
+        limiter = DatabaseRateLimiter("register_test_ip", 2, 3600)
+        bodies = [
+            {
+                "email": f"ip-flood-{i}@example.com",
+                "password": "another-password",
+                "name": f"Flood {i}",
+            }
+            for i in range(3)
+        ]
+        with patch("api.routes.auth.register_limiter", limiter):
+            async with await self._client_from_ip("203.0.113.7") as ac:
+                responses = [
+                    await ac.post("/api/auth/register", json=body)
+                    for body in bodies
+                ]
+        assert [r.status_code for r in responses] == [200, 200, 429]
+
+    async def test_rate_limited_by_email_returns_429(self, auth_env):
+        """The same email from rotating IPs is capped by the email key."""
+        from api.middleware.rate_limit import DatabaseRateLimiter
+
+        limiter = DatabaseRateLimiter("register_test_email", 2, 3600)
+        duplicate = {
+            **REGISTER_BODY,
+            "password": "another-password",
+            "name": "Copycat",
+        }
+        with patch("api.routes.auth.register_limiter", limiter):
+            async with await self._client_from_ip("203.0.113.1") as ac:
+                first = await ac.post("/api/auth/register", json=REGISTER_BODY)
+            async with await self._client_from_ip("203.0.113.2") as ac:
+                second = await ac.post("/api/auth/register", json=duplicate)
+            async with await self._client_from_ip("203.0.113.3") as ac:
+                third = await ac.post("/api/auth/register", json=duplicate)
+
+        assert first.status_code == 200
+        assert second.status_code == 409
+        assert third.status_code == 429
+
+    async def test_rate_limit_backend_failure_returns_503(self, auth_env):
+        """Limiter infrastructure failure fails closed with 503."""
+        from api.middleware.rate_limit import RateLimitUnavailable
+
+        async with await _client() as ac:
+            with patch(
+                "api.routes.auth.register_limiter.is_allowed",
+                side_effect=RateLimitUnavailable("db down"),
+            ):
+                response = await ac.post("/api/auth/register", json=REGISTER_BODY)
+        assert response.status_code == 503
+
+    async def test_client_ip_ignores_forwarded_for_header(self, auth_env):
+        """Only the transport peer address is trusted, never X-Forwarded-For."""
+        from api.routes.auth import _client_ip
+
+        spoofed = StarletteRequest({
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/register",
+            "headers": [(b"x-forwarded-for", b"6.6.6.6")],
+            "query_string": b"",
+            "client": None,
+        })
+        direct = StarletteRequest({
+            "type": "http",
+            "method": "POST",
+            "path": "/api/auth/register",
+            "headers": [(b"x-forwarded-for", b"6.6.6.6")],
+            "query_string": b"",
+            "client": ("192.0.2.10", 54321),
+        })
+
+        assert _client_ip(spoofed) == "unknown"
+        assert _client_ip(direct) == "192.0.2.10"
 
 
 class TestLogin:
