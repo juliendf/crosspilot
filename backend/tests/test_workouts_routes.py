@@ -136,7 +136,7 @@ class TestSaveWorkoutEdgeCases:
         assert resp.status_code == 200
 
     async def test_save_workout_storage_error_returns_500(self, client, mock_storage):
-        """Firestore save error should return 500."""
+        """Storage save error should return 500."""
         mock_storage.save_workout.side_effect = Exception("Write failed")
 
         resp = await client.post("/api/workouts/save", json={

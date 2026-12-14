@@ -133,7 +133,7 @@ class TestGetProfileEdgeCases:
         assert data["tier"] == "free"
 
     async def test_profile_storage_error_returns_500(self, client, mock_storage, mock_rate_limit_usage):
-        """Firestore exception should return 500."""
+        """Storage exception should return 500."""
         mock_storage.get_user_profile.side_effect = Exception("DB down")
 
         resp = await client.get("/api/users/profile")
@@ -213,7 +213,7 @@ class TestUpdateProfileEdgeCases:
         assert data["tier"] == "free"
 
     async def test_update_profile_error_returns_500(self, client, mock_storage, mock_rate_limit_usage):
-        """Firestore error during update should return 500."""
+        """Storage error during update should return 500."""
         mock_storage.get_user_profile.side_effect = Exception("DB down")
 
         resp = await client.put("/api/users/profile", json={"name": "Test"})
@@ -273,7 +273,7 @@ class TestValidateBetaCodeEdgeCases:
         assert resp.json()["message"] == "Already approved"
 
     async def test_beta_code_storage_error_returns_500(self, client, mock_storage, mock_beta_code_limiter):
-        """Firestore error during beta validation should return 500."""
+        """Storage error during beta validation should return 500."""
         mock_storage.get_user_profile.side_effect = Exception("DB error")
 
         resp = await client.post("/api/users/validate-beta-code", json={"code": "TESTBETA"})

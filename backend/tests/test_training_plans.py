@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from main import app  # noqa: E402  (conftest patches Firebase before this import)
+from main import app  # noqa: E402  (conftest sets env before this import)
 from models.training_plan import (
     TrainingPlan,
     TrainingPlanGenerateRequest,

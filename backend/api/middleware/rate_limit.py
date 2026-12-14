@@ -399,10 +399,6 @@ class DatabaseRateLimiter:
             raise
 
 
-# Deprecated alias kept for the Phase-1 transition.
-FirestoreRateLimiter = DatabaseRateLimiter
-
-
 chat_limiter = DatabaseRateLimiter(
     "chat", max_requests=CHAT_MAX_REQUESTS, window_seconds=CHAT_WINDOW_SECONDS
 )

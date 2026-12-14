@@ -219,8 +219,8 @@ class TestSaveWorkout:
         assert data["status"] == "saved"
 
     async def test_save_storage_failure(self, client, mock_storage, sample_workout):
-        """Return 500 when Firestore save fails."""
-        mock_storage.save_workout.side_effect = Exception("Firestore write failed")
+        """Return 500 when storage save fails."""
+        mock_storage.save_workout.side_effect = Exception("storage write failed")
 
         response = await client.post(
             "/api/workouts/save",
@@ -359,8 +359,8 @@ class TestShareWorkout:
         assert response.status_code in (401, 403)
 
     async def test_share_workout_storage_failure(self, client, mock_storage, sample_workout):
-        """Return 500 when Firestore write fails."""
-        mock_storage.create_shared_workout.side_effect = Exception("Firestore error")
+        """Return 500 when storage write fails."""
+        mock_storage.create_shared_workout.side_effect = Exception("storage error")
 
         response = await client.post(
             "/api/workouts/share",
@@ -404,7 +404,7 @@ class TestDeleteWorkout:
         assert response.json()["status"] == "deleted"
 
     async def test_delete_storage_failure(self, client, mock_storage):
-        """Return 500 when Firestore delete fails."""
+        """Return 500 when storage delete fails."""
         mock_storage.delete_workout.side_effect = Exception("Not found")
 
         response = await client.delete("/api/workouts/w1")

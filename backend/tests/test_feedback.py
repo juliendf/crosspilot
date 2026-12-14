@@ -100,7 +100,7 @@ class TestSubmitFeedback:
         assert resp.status_code == 422
 
     async def test_submit_storage_failure(self, client, mock_storage):
-        """Return 500 when Firestore save_feedback raises."""
+        """Return 500 when storage save_feedback raises."""
         mock_storage.save_feedback.side_effect = Exception("DB write failed")
         resp = await client.post("/api/feedback/", json=VALID_FEEDBACK)
         assert resp.status_code == 500
@@ -182,7 +182,7 @@ class TestDeleteFeedback:
         assert resp.status_code == 403
 
     async def test_delete_storage_failure(self, admin_client, mock_storage):
-        """Return 500 when Firestore delete raises."""
+        """Return 500 when storage delete raises."""
         from unittest.mock import patch
 
         with patch(

@@ -24,7 +24,7 @@ services:
       - ./data:/data
 ```
 
-On start, the container CMD runs `alembic upgrade head` (schema migrations) and then starts uvicorn; independently, the FastAPI lifespan also calls `run_migrations()` when `AUTO_MIGRATE=true` (the default). The healthcheck polls `/readyz` inside the container.
+On start, the container CMD runs `alembic upgrade head` (schema migrations) and then starts uvicorn. The container image sets `AUTO_MIGRATE=false`, so the FastAPI lifespan skips migrations — the CMD is the single migration entry point in the container. The healthcheck polls `/readyz` inside the container.
 
 uvicorn is started with `--proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"`. Loopback proxies are trusted by default; a reverse proxy running as another container (Traefik, Caddy, Nginx) must be added to `FORWARDED_ALLOW_IPS` in `.env` (its IP or the compose network CIDR) so its `X-Forwarded-For`/`X-Forwarded-Proto` headers are honored by the IP-based rate limiting and the HTTPS-aware cookie logic. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/#trusted-proxies-forwarded_allow_ips).
 
@@ -99,7 +99,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Migrations run automatically at container start (`alembic upgrade head`), so upgrading is pull + restart. With the PostgreSQL compose files, pass both `-f` flags again.
+Migrations run automatically at container start (`alembic upgrade head`, the single migration entry point in the container — the image sets `AUTO_MIGRATE=false` so the app lifespan does not run them again), so upgrading is pull + restart. With the PostgreSQL compose files, pass both `-f` flags again.
 
 ## Backups
 

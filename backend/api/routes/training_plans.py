@@ -203,7 +203,7 @@ async def generate_training_plan(
 
     Args:
         request: Validated plan parameters (goal, horizon, weekly frequency).
-        user_id: Authenticated Firebase UID.
+        user_id: Authenticated local user id.
 
     Returns:
         The stored :class:`TrainingPlan` with its generated id and counts.

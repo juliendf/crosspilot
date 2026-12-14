@@ -43,7 +43,7 @@ async def list_users_service(
         user_id = user.get('id')
         
         # Apply Logic for defaults manually if needed, or trust Pydantic defaults.
-        # Firestore dict might be missing fields.
+        # Serialized user dict might be missing fields.
         if 'name' not in user: user['name'] = "Unknown"
         if 'fitness_level' not in user: user['fitness_level'] = "Intermediate"
         if 'tier' not in user: user['tier'] = "free"

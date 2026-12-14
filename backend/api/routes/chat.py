@@ -78,7 +78,7 @@ async def chat_message(
             detail="Workout context is required"
         )
 
-    # Check per-minute rate limit before any Firestore ownership lookup so an
+    # Check per-minute rate limit before any ownership lookup so an
     # over-limit caller cannot keep triggering database reads.
     try:
         allowed = await chat_limiter.is_allowed(user_id)

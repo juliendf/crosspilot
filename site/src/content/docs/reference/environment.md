@@ -14,7 +14,7 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `SECRET_KEY` | *(none)* | Required in production when `AUTH_MODE=local`. At least 32 characters; signs session tokens. Generate with `openssl rand -hex 32`. |
 | `ENVIRONMENT` | `production` | `development` or `production`. `development` applies a fallback `SECRET_KEY` with a warning (dev/tests only). |
 | `DATABASE_URL` | `sqlite:////data/crosspilot.db` | SQLAlchemy database URL. Use `postgresql+psycopg://...` for PostgreSQL (handled by `docker-compose.postgres.yml`). |
-| `AUTO_MIGRATE` | `true` | Apply pending Alembic migrations at application start (FastAPI lifespan `run_migrations()`). Set `false` to manage migrations yourself (the test suite does). No-op for in-memory SQLite databases. |
+| `AUTO_MIGRATE` | `true` | Apply pending Alembic migrations at application start (FastAPI lifespan `run_migrations()`). Set `false` to manage migrations yourself (the test suite does). No-op for in-memory SQLite databases. The container image ships `AUTO_MIGRATE=false` — its CMD already runs `alembic upgrade head`. |
 | `PORT` | `8000` | Port uvicorn binds to **inside** the container (`${PORT:-8000}` in the `Dockerfile` CMD). You rarely need to change it — publish a different host port with `CROSSPILOT_PORT` instead. |
 | `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml` (compose-only, maps to container port 8000). |
 | `COMMIT_SHA` | *(none)* | Build/commit identifier reported by `GET /health` and `GET /healthz` (`"unknown"` when unset). Unset in the official image; set at runtime or in a custom build if you want a build identifier. |

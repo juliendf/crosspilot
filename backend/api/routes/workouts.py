@@ -293,7 +293,7 @@ async def generate_workout_stream(
     Args:
         request: Workout generation parameters.
         background_tasks: FastAPI background task queue for post-generation writes.
-        user_id: Authenticated Firebase UID.
+        user_id: Authenticated local user id.
 
     Returns:
         StreamingResponse emitting ``partial``, ``workout``, and ``error`` SSE events.

@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from main import app  # noqa: E402  (conftest patches Firebase before this import)
+from main import app  # noqa: E402  (conftest sets env before this import)
 from models.training_plan import SessionUpdateRequest
 from models.workout import GeneratedWorkout, TimerConfig
 from services.session_generation_service import (
