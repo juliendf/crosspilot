@@ -1,6 +1,6 @@
 # AGENTS
 
-CrossPilot is an AI-powered Hyrox/CrossFit hybrid training platform. This file is the single source of truth for agent instructions. **Do not** read `TECHNICAL_SPEC.md` or `REQUIREMENTS.md` as current source of truth — they are superseded legacy documents (see the banner at the top of each). For the current self-hosted architecture, use `AGENTS.md` (this file) and the published documentation in `site/src/content/docs/`.
+CrossPilot is an AI-powered Hyrox/CrossFit hybrid training platform. This file is the single source of truth for agent instructions; for user-facing and self-hosting documentation, see `site/src/content/docs/`.
 
 Stack: React 18 + Vite + Tailwind frontend, FastAPI + Python backend, SQLAlchemy (SQLite by default, PostgreSQL optional), local email/password auth (Argon2id + JWT), and a dual-provider AI layer (Gemini by default, any OpenAI-compatible endpoint for Ollama/OpenRouter/OpenAI). Ships as a single Docker container for self-hosting (`docker-compose.yml`).
 
@@ -268,4 +268,3 @@ Every new backend module needs at least: one success test, one edge case, one fa
 - Keep all git worktrees inside `.worktree/` at the main repo root (git-ignored); never create or attempt to create worktrees or working directories outside the repository (such as `../...`).
 - Mention commands, env changes, or doc updates in commit messages.
 - No Cursor rules (`.cursor/rules/`) or Copilot rules (`.github/copilot-instructions.md`) exist currently.
-- Future work ideas go in `planning/future_work.md` using the template at `planning/templates/future_work_template.md`.

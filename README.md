@@ -213,7 +213,6 @@ CI enforces a 90% backend coverage floor on PRs to `main`.
 - Published documentation site: <https://juliendf.github.io/crosspilot/> (source in `site/src/content/docs/`)
 - Agent and contributor instructions: [AGENTS.md](AGENTS.md)
 - Backend testing guide: [docs/testing.md](docs/testing.md)
-- Future work notes and templates: [planning/](planning/)
 
 ## Contributing
 
