@@ -82,17 +82,11 @@ async def update_user_service(
     if not target_user_data:
         raise HTTPException(status_code=404, detail="User not found")
         
-    # 2. Filter/Validate Update Data
+    # 2. Filter/Validate Update Data (name and fitness_level are persisted
+    #    like any other field; validation/trimming happens upstream in
+    #    AdminUserProfileUpdate).
     update_data = profile_update.model_dump(exclude_unset=True)
-    
-    # Prevent updating name via Admin
-    if 'name' in update_data:
-        del update_data['name']
-        
-    # Prevent updating fitness_level via Admin
-    if 'fitness_level' in update_data:
-        del update_data['fitness_level']
-    
+
     # 3. Perform Update
     await asyncio.to_thread(update_user_profile, target_user_id, update_data)
     
