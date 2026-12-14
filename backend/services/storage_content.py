@@ -11,27 +11,32 @@ import secrets
 import uuid
 from typing import Optional
 
+from fastapi import HTTPException
+
 from db.models import Feedback, SharedWorkout, Wod
 from db.session import get_db_session
-from services.storage_helpers import iso_utc, utc_now
+from services.storage_helpers import (
+    ensure_user_exists,
+    iso_utc,
+    utc_now,
+)
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Shared workouts (no user identifier stored)
+# Shared workouts (owner recorded internally, never exposed publicly)
 # ---------------------------------------------------------------------------
 
 def create_shared_workout(user_id: str, workout_data: dict) -> str:
     """Save a workout to the public shared_workouts table.
 
-    The creator UID is deliberately not persisted: the share row is readable
-    without authentication and must not expose account identifiers.
+    The creator is recorded in the internal ``owner_id`` column so they can
+    delete their share and account deletion can purge it; the identifier is
+    never returned by the public read path (see :func:`get_shared_workout`).
 
     Args:
-        user_id: Authenticated creator; intentionally unused so no account
-            identifier is written to the public row (kept in the signature
-            for call-site compatibility).
+        user_id: Authenticated creator recorded as the share owner.
         workout_data: Sanitized workout payload.
 
     Returns:
@@ -40,9 +45,13 @@ def create_shared_workout(user_id: str, workout_data: dict) -> str:
     share_id = secrets.token_urlsafe(16)
     try:
         with get_db_session() as session:
+            # The owner row must exist for the ON DELETE CASCADE foreign key;
+            # auto-create it like workouts/plans do for first-write users.
+            ensure_user_exists(session, user_id)
             session.add(
                 SharedWorkout(
                     id=share_id,
+                    owner_id=user_id,
                     workout_json=workout_data,
                     created_at=utc_now(),
                 )
@@ -63,9 +72,42 @@ def get_shared_workout(share_id: str) -> Optional[dict]:
             result: dict = {"workout": row.workout_json or {}}
             if row.created_at:
                 result["createdAt"] = iso_utc(row.created_at)
+            # Privacy invariant: the result must never carry the internal
+            # owner identifier or any account metadata.
             return result
     except Exception as exc:
         logger.exception("Error getting shared workout %s", share_id)
+        raise exc
+
+
+def delete_shared_workout(share_id: str, user_id: str) -> None:
+    """Delete a shared workout after verifying ownership.
+
+    Args:
+        share_id: The share ID from the share URL.
+        user_id: Authenticated caller; must match the recorded owner.
+
+    Raises:
+        HTTPException: 404 when the share does not exist, 403 when the
+            caller is not the owner (including legacy orphan rows whose
+            ``owner_id`` is NULL — there is no way to prove ownership).
+    """
+    try:
+        with get_db_session() as session:
+            row = session.get(SharedWorkout, share_id)
+            if row is None:
+                raise HTTPException(
+                    status_code=404, detail="Shared workout not found"
+                )
+            if row.owner_id != user_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Forbidden: You do not own this shared workout.",
+                )
+            session.delete(row)
+    except Exception as exc:
+        if not isinstance(exc, HTTPException):
+            logger.exception("Error deleting shared workout %s", share_id)
         raise exc
 
 

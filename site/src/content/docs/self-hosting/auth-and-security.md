@@ -90,6 +90,20 @@ docker exec crosspilot python -m cli promote-admin <email>
 
 `reset-password` revokes every active refresh token for the account, so old sessions die with the compromised password.
 
+## Shared workout links
+
+Public share links (`/api/workouts/shared/{share_id}`) are readable without authentication. The share row records the creator internally (`shared_workouts.owner_id`) so the creator can delete the link (`DELETE /api/workouts/share/{share_id}`) and so deleting an account purges that account's shares. The owner identifier is never exposed by the public read path.
+
+**Retention policy for legacy shares (created before ownership was recorded):** legacy rows have `owner_id = NULL`. They cannot be claimed or deleted by anyone and are kept for **90 days** from creation, after which they should be removed. Automated periodic retention cleanup is tracked in issue #29; until it ships, self-hosters can clean up manually:
+
+```sql
+DELETE FROM shared_workouts
+WHERE owner_id IS NULL
+  AND created_at < datetime('now', '-90 days');
+```
+
+(For PostgreSQL, use `created_at < now() - interval '90 days'`.)
+
 ## Practical hardening
 
 - Generate `SECRET_KEY` with `openssl rand -hex 32`; treat it like a password.

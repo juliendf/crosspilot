@@ -116,11 +116,24 @@ class Workout(Base):
 
 
 class SharedWorkout(Base):
-    """Public share payload — deliberately stores NO user identifier."""
+    """Public share payload with an internal owner reference.
+
+    ``owner_id`` records the creator so they can delete their share and so
+    account deletion can purge owned shares; it is nullable because shares
+    created before issue #27 have no owner. The identifier is deliberately
+    never returned by the public read path — shares stay readable without
+    authentication and must not expose account identifiers.
+    """
 
     __tablename__ = "shared_workouts"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[Optional[str]] = mapped_column(
+        String(128),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     workout_json: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now

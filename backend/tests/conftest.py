@@ -189,6 +189,7 @@ def mock_storage():
     delete_feedback_mock = MagicMock(return_value=True)
     create_shared_workout_mock = MagicMock(return_value="share-id-abc")
     get_shared_workout_mock = MagicMock(return_value=None)
+    delete_shared_workout_mock = MagicMock(return_value=None)
     regen_events_mock = MagicMock(return_value=[])
 
     # Build a fake storage_service module that routes using
@@ -213,6 +214,7 @@ def mock_storage():
     fake_module.delete_feedback_service = delete_feedback_mock
     fake_module.create_shared_workout = create_shared_workout_mock
     fake_module.get_shared_workout = get_shared_workout_mock
+    fake_module.delete_shared_workout = delete_shared_workout_mock
     fake_module.is_safe_document_id = MagicMock(return_value=True)
     fake_module.list_regeneration_events_by_session = regen_events_mock
 
