@@ -110,4 +110,4 @@ WHERE owner_id IS NULL
 - Keep `AUTH_MODE=none` instances off the public internet, or front them with a proxy that enforces access control.
 - Set `ALLOW_REGISTRATION=false` after your household's accounts exist.
 - Put TLS in front of the container (see [Reverse proxy](/self-hosting/reverse-proxy/)). With `ENVIRONMENT=production` the cookie is already `Secure` by default; set `COOKIE_SECURE=false` only for deliberate plain-HTTP use.
-- Rate limits (`ENABLE_RATE_LIMITS`) are off by default for self-hosting; turn them on if you expose registration publicly.
+- Rate limits (`ENABLE_RATE_LIMITS`) are off by default for self-hosting; turn them on if you expose registration publicly. When enabled, the weekly quota, the two-regeneration cap per workout session and the free-tier one-active-plan cap are all enforced atomically in the database, so parallel requests cannot exceed them.

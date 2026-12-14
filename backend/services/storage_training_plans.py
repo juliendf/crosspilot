@@ -18,11 +18,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
 
-from db.models import RegenerationEvent, TrainingPlan, TrainingPlanSession
+from config import get_settings
+from db.models import RegenerationEvent, TrainingPlan, TrainingPlanSession, User
 from db.session import get_db_session
+from services.analytics_service import intensity_band
 from services.storage_helpers import ensure_user_exists, iso_utc
 from models.training_plan import TrainingPlan as TrainingPlanModel
 
@@ -31,6 +34,20 @@ logger = logging.getLogger(__name__)
 TRAINING_PLAN_STATUS_ACTIVE = "active"
 DEFAULT_TRAINING_PLANS_LIST_LIMIT = 50
 MAX_TRAINING_PLANS_LIST_LIMIT = 100
+
+# Product caps enforced inside the write transaction (issue #25).
+MAX_REGENERATIONS_PER_SESSION = 2
+FREE_TIER_ACTIVE_PLAN_LIMIT = 1
+UNLIMITED_PLAN_TIERS = frozenset({"premium", "elite"})
+
+
+class ActivePlanLimitReached(Exception):
+    """Raised when a free-tier athlete already holds an active plan.
+
+    Raised from inside the plan-insertion transaction so callers must map it
+    to HTTP 409 ``active_plan_limit_reached`` instead of a generic 500.
+    """
+
 
 # Keys mirrored from a session update back into the parent plan brief. The
 # full generated workout stays on the session row only, so the plan never
@@ -119,8 +136,73 @@ def _plan_to_dict(plan_row: TrainingPlan) -> dict:
 # Write path
 # ---------------------------------------------------------------------------
 
+def _begin_sqlite_write_transaction(session) -> None:
+    """Acquire SQLite's write lock before the active-plan count is read.
+
+    SQLite has no row-level locking, so ``BEGIN IMMEDIATE`` takes the
+    database write lock up front. Concurrent plan insertions are then
+    serialized: each one re-checks the active count after the previous
+    writer committed, and the loser of the race sees the winning plan.
+
+    Must be the first statement on the session (SQLite rejects a nested
+    ``BEGIN``); PostgreSQL uses a row lock instead, see
+    :func:`_lock_user_row`.
+    """
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(text("BEGIN IMMEDIATE"))
+
+
+def _lock_user_row(session, user_id: str) -> None:
+    """Lock the owner row so concurrent plan insertions serialize.
+
+    On PostgreSQL the lock blocks a second writer until the first commits;
+    on SQLite ``BEGIN IMMEDIATE`` already serialized the whole transaction.
+    """
+    if session.get_bind().dialect.name != "sqlite":
+        session.execute(select(User.id).where(User.id == user_id).with_for_update())
+
+
+def _enforce_active_plan_limit_locked(session, user_id: str) -> None:
+    """Re-check the free-tier active-plan cap inside the write transaction.
+
+    The route also pre-checks before the (slow) AI generation call to fail
+    fast. This second check runs under the writer lock, so two concurrent
+    plan creations cannot both observe zero active plans.
+
+    Args:
+        session: Open session owning the insertion transaction.
+        user_id: Owner of the plan about to be inserted.
+
+    Raises:
+        ActivePlanLimitReached: When a free-tier athlete already has an
+            active plan. Premium/elite tiers are exempt.
+    """
+    _lock_user_row(session, user_id)
+    user_row = session.get(User, user_id)
+    tier = (getattr(user_row, "tier", None) or "free").lower()
+    if tier in UNLIMITED_PLAN_TIERS:
+        return
+
+    active = int(
+        session.query(TrainingPlan)
+        .filter(
+            TrainingPlan.user_id == user_id,
+            TrainingPlan.status == TRAINING_PLAN_STATUS_ACTIVE,
+        )
+        .count()
+    )
+    if active >= FREE_TIER_ACTIVE_PLAN_LIMIT:
+        raise ActivePlanLimitReached(
+            f"User {user_id} already holds {active} active training plan(s)"
+        )
+
+
 def save_training_plan(user_id: str, plan: TrainingPlanModel) -> TrainingPlanModel:
     """Persist a plan skeleton plus one mirrored session row per brief.
+
+    The free-tier active-plan cap is enforced atomically here, in the same
+    transaction as the insert (issue #25). It is skipped when
+    ``ENABLE_RATE_LIMITS`` is false (self-hosted mode, no plan cap).
 
     Args:
         user_id: Authenticated owner of the plan.
@@ -128,6 +210,10 @@ def save_training_plan(user_id: str, plan: TrainingPlanModel) -> TrainingPlanMod
 
     Returns:
         The stored plan, with its generated ``planId`` and ISO ``createdAt``.
+
+    Raises:
+        ActivePlanLimitReached: When a free-tier athlete already has an
+            active plan (map to HTTP 409).
     """
     plan_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc)
@@ -140,7 +226,13 @@ def save_training_plan(user_id: str, plan: TrainingPlanModel) -> TrainingPlanMod
     )
 
     with get_db_session() as session:
+        enforce_active_limit = get_settings().enable_rate_limits
+        if enforce_active_limit:
+            # Must run before any other statement on this session.
+            _begin_sqlite_write_transaction(session)
         ensure_user_exists(session, user_id)
+        if enforce_active_limit:
+            _enforce_active_plan_limit_locked(session, user_id)
         session.add(
             TrainingPlan(
                 id=plan_id,
@@ -417,4 +509,91 @@ def list_regeneration_events_by_session(session_id: str) -> list[dict]:
             }
             for row in rows
         ]
+
+
+def reserve_regeneration_attempt(
+    *,
+    session_id: str,
+    user_id: str,
+    preset: Optional[str],
+    intensity: int,
+) -> Optional[int]:
+    """Atomically reserve the next regeneration attempt for a session.
+
+    The cap is enforced by inserting the analytics row *before* the AI call,
+    under the partial unique index
+    ``uq_regeneration_events_session_attempt`` on
+    ``(session_id, user_id, attempt_number)`` (regenerations only). A
+    concurrent request that loses the insert race retries the next attempt
+    number, so the allocation order is decided by the database rather than by
+    a racy count read.
+
+    The row is written with the request's preset/intensity band so it doubles
+    as the analytics event once the generation succeeds. Callers must call
+    :func:`release_regeneration_attempt` when the AI call or quota check
+    fails, so a failed regeneration does not burn the cap.
+
+    Args:
+        session_id: Client UUID grouping an initial generation and re-rolls.
+        user_id: Authenticated owner of the session.
+        preset: Training preset id, or None.
+        intensity: Raw 0-10 intensity value from the request.
+
+    Returns:
+        The reserved attempt number (1 or 2), or ``None`` when the session
+        already used all ``MAX_REGENERATIONS_PER_SESSION`` attempts.
+    """
+    if not isinstance(session_id, str) or not session_id:
+        raise ValueError("session_id is required to reserve a regeneration")
+
+    preset_key = preset or "none"
+    band = intensity_band(intensity)
+
+    with get_db_session() as session:
+        for attempt in range(1, MAX_REGENERATIONS_PER_SESSION + 1):
+            try:
+                with session.begin_nested():
+                    session.add(
+                        RegenerationEvent(
+                            id=uuid.uuid4().hex,
+                            session_id=session_id,
+                            user_id=user_id,
+                            is_regeneration=True,
+                            attempt_number=attempt,
+                            preset=preset_key,
+                            intensity_band=band,
+                            created_at=datetime.now(timezone.utc),
+                        )
+                    )
+                    session.flush()
+                return attempt
+            except IntegrityError:
+                # Another request reserved this attempt first; try the next.
+                continue
+        return None
+
+
+def release_regeneration_attempt(
+    *, session_id: str, user_id: str, attempt_number: int
+) -> None:
+    """Delete a reservation whose generation did not complete.
+
+    Called when the weekly quota rejects the request or the AI call fails, so
+    an unsuccessful regeneration does not consume one of the two allowed
+    attempts. Safe to call more than once (delete of a missing row is a noop).
+    """
+    if not isinstance(session_id, str) or not session_id:
+        return
+    with get_db_session() as session:
+        (
+            session.query(RegenerationEvent)
+            .filter(
+                RegenerationEvent.session_id == session_id,
+                RegenerationEvent.user_id == user_id,
+                RegenerationEvent.is_regeneration.is_(True),
+                RegenerationEvent.attempt_number == attempt_number,
+            )
+            .delete(synchronize_session=False)
+        )
+
 

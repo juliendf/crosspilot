@@ -143,6 +143,31 @@ def _increment_workout_count_safe(user_id: str) -> None:
         logger.warning("Failed to increment workout count for %s", user_id)
 
 
+async def _release_regeneration_attempt_safe(
+    *, session_id: str, user_id: str, attempt_number: int
+) -> None:
+    """Release a reserved regeneration attempt without surfacing errors.
+
+    The reservation is the business cap (see
+    ``reserve_regeneration_attempt``), so it must be dropped when the
+    generation never happens. A failure here is logged and, at worst,
+    conservatively keeps the attempt burned.
+    """
+    try:
+        await asyncio.to_thread(
+            storage_service.release_regeneration_attempt,
+            session_id=session_id,
+            user_id=user_id,
+            attempt_number=attempt_number,
+        )
+    except Exception:
+        logger.warning(
+            "Could not release regeneration reservation for session %s attempt %s",
+            session_id,
+            attempt_number,
+        )
+
+
 def _user_tier(user_profile: dict) -> str:
     return user_profile.get("tier", "free") if user_profile else "free"
 
@@ -349,11 +374,15 @@ async def regenerate_workout(
       further first re-rolls consume a weekly slot (sessionId is client-generated).
     - 2nd regeneration (attempt_number == 2): costs 1 weekly slot (frontend has
       already shown a confirmation dialog).
-    - Any further attempt should not reach the backend (frontend hides the button),
-      but we guard against it server-side by checking the existing event count.
+    - Any further attempt is rejected with 429.
 
-    The attempt number is derived server-side by counting existing regeneration
-    events for the sessionId, so we never trust the client's claim.
+    The attempt number is reserved atomically in the database *before* the AI
+    call: the regeneration event row is inserted under the unique index
+    ``(session_id, user_id, attempt_number)`` and doubles as the analytics
+    event. The cap therefore never depends on a best-effort background write,
+    and a concurrent request that loses the reservation race gets a 429. The
+    reservation is released when the quota rejects the request or the AI call
+    fails, so a failed regeneration does not burn an attempt.
     """
     def _query_session_events() -> list[dict]:
         return storage_service.list_regeneration_events_by_session(request.sessionId)
@@ -387,14 +416,46 @@ async def regenerate_workout(
             detail="Workout session does not belong to the caller",
         )
 
+    # Fast pre-check so an obviously exhausted session never reserves a row.
+    # The authoritative decision is the atomic reservation below.
     try:
-        attempt_number = _count_regens(session_events, user_id) + 1
+        existing_attempts = _count_regens(session_events, user_id)
     except Exception:
-        logger.warning("Could not count existing regens for session %s; defaulting to 1", request.sessionId)
-        attempt_number = 1
+        logger.warning("Could not count existing regens for session %s", request.sessionId)
+        existing_attempts = 0
 
-    # Hard cap: max 2 regenerations per session
-    if attempt_number > 2:
+    if existing_attempts >= 2:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "error_code": "regeneration_limit_exceeded",
+                "message": "Maximum regenerations reached for this session.",
+            },
+        )
+
+    # Reserve the attempt before doing any expensive work. The database picks
+    # the attempt number; a concurrent loser beyond the cap gets None -> 429.
+    try:
+        attempt_number = await asyncio.to_thread(
+            storage_service.reserve_regeneration_attempt,
+            session_id=request.sessionId,
+            user_id=user_id,
+            preset=request.preset,
+            intensity=request.intensity,
+        )
+    except Exception:
+        logger.exception(
+            "Could not reserve regeneration attempt for session %s", request.sessionId
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error_code": "service_unavailable",
+                "message": "Could not reserve a regeneration attempt. Please try again.",
+            },
+        )
+
+    if attempt_number is None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={
@@ -408,66 +469,75 @@ async def regenerate_workout(
     # can never hit weekly quota exhaustion on any generation path
     # (/generate and /generate/stream rely on check_rate_limit's dual-mode,
     # which always allows and only records usage).
-    if get_settings().enable_rate_limits:
-        # 2nd regeneration costs a quota slot. The 1st is free only once per
-        # week: sessionId is client-generated, so an unlimited free re-roll
-        # would otherwise bypass the weekly quota entirely.
-        if attempt_number == 1:
-            try:
-                free_regen_allowed = await regen_free_limiter.is_allowed(user_id)
-            except RateLimitUnavailable:
+    #
+    # A quota rejection releases the reservation: the regeneration never ran,
+    # so it must not consume one of the two allowed attempts.
+    try:
+        if get_settings().enable_rate_limits:
+            # 2nd regeneration costs a quota slot. The 1st is free only once per
+            # week: sessionId is client-generated, so an unlimited free re-roll
+            # would otherwise bypass the weekly quota entirely.
+            if attempt_number == 1:
+                try:
+                    free_regen_allowed = await regen_free_limiter.is_allowed(user_id)
+                except RateLimitUnavailable:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail={"error_code": "service_unavailable", "message": "Rate limiter temporarily unavailable. Please try again."}
+                    )
+            if attempt_number == 1 and free_regen_allowed:
+                is_allowed = True
+            else:
+                try:
+                    is_allowed = await check_rate_limit(user_id, user_tier)
+                except RateLimitUnavailable:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail={"error_code": "service_unavailable", "message": "Rate limiter temporarily unavailable. Please try again."}
+                    )
+            if not is_allowed:
                 raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail={"error_code": "service_unavailable", "message": "Rate limiter temporarily unavailable. Please try again."}
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "error_code": "rate_limit_exceeded",
+                        "message": f"Weekly workout generation limit reached for {user_tier} tier. Please upgrade or try again next week.",
+                    },
                 )
-        if attempt_number == 1 and free_regen_allowed:
-            is_allowed = True
-        else:
-            try:
-                is_allowed = await check_rate_limit(user_id, user_tier)
-            except RateLimitUnavailable:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail={"error_code": "service_unavailable", "message": "Rate limiter temporarily unavailable. Please try again."}
-                )
-        if not is_allowed:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error_code": "rate_limit_exceeded",
-                    "message": f"Weekly workout generation limit reached for {user_tier} tier. Please upgrade or try again next week.",
-                },
-            )
-    else:
-        is_allowed = True
+    except HTTPException:
+        await _release_regeneration_attempt_safe(
+            session_id=request.sessionId,
+            user_id=user_id,
+            attempt_number=attempt_number,
+        )
+        raise
 
-    workout = await _run_generation(
-        preset=request.preset,
-        structure=request.structure,
-        intensity=request.intensity,
-        custom_instructions=request.customInstructions,
-        equipment=request.equipment,
-        duration=request.duration,
-        base_workout=request.baseWorkout,
-        number_of_athletes=request.numberOfAthletes,
-        user_profile=user_profile,
-        previous_workouts=request.previousWorkouts,
-        user_id=user_id,
-        operation="workouts.regenerate",
-    )
+    try:
+        workout = await _run_generation(
+            preset=request.preset,
+            structure=request.structure,
+            intensity=request.intensity,
+            custom_instructions=request.customInstructions,
+            equipment=request.equipment,
+            duration=request.duration,
+            base_workout=request.baseWorkout,
+            number_of_athletes=request.numberOfAthletes,
+            user_profile=user_profile,
+            previous_workouts=request.previousWorkouts,
+            user_id=user_id,
+            operation="workouts.regenerate",
+        )
+    except Exception:
+        # The AI call failed: release the attempt so it does not burn the cap.
+        await _release_regeneration_attempt_safe(
+            session_id=request.sessionId,
+            user_id=user_id,
+            attempt_number=attempt_number,
+        )
+        raise
 
-    # Defer non-critical post-response writes so the workout returns immediately.
-    background_tasks.add_task(
-        _log_generation_event_safe,
-        session_id=request.sessionId,
-        user_id=user_id,
-        is_regeneration=True,
-        attempt_number=attempt_number,
-        preset=request.preset,
-        intensity=request.intensity,
-    )
-
-    # Only increment engagement counter on quota-costing regenerations
+    # Only increment engagement counter on quota-costing regenerations. The
+    # reservation row already carries the analytics payload, so no separate
+    # post-response analytics write is needed (and none could bypass the cap).
     if attempt_number == 2:
         background_tasks.add_task(_increment_workout_count_safe, user_id)
 

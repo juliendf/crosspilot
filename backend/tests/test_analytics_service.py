@@ -3,7 +3,7 @@ Unit tests for services/analytics_service.py.
 
 Tests run against an isolated SQLite database (schema created by
 the conftest autouse fixture) and cover:
-    - _intensity_band(): boundary values at 0, 3, 4, 6, 7, 10
+    - intensity_band(): boundary values at 0, 3, 4, 6, 7, 10
     - log_generation_event(): inserts a row into regeneration_events
     - get_regeneration_analytics(): SQL aggregation of totals, 30-day
       window, byPreset and byIntensityBand breakdowns, zero-state
@@ -16,7 +16,7 @@ from unittest.mock import patch
 from db.session import get_db_session
 from db.models import RegenerationEvent
 from services.analytics_service import (
-    _intensity_band,
+    intensity_band,
     log_generation_event,
     get_regeneration_analytics,
 )
@@ -32,7 +32,7 @@ def _seed_event(
     intensity: int = 5,
     created_at: datetime | None = None,
 ) -> None:
-    from services.analytics_service import _intensity_band as band_of
+    from services.analytics_service import intensity_band as band_of
 
     with get_db_session() as session:
         session.add(
@@ -50,38 +50,38 @@ def _seed_event(
 
 
 # ---------------------------------------------------------------------------
-# _intensity_band
+# intensity_band
 # ---------------------------------------------------------------------------
 
 class TestIntensityBand:
     """Boundary-value tests for the intensity → band mapping."""
 
     def test_zero_is_low(self):
-        assert _intensity_band(0) == "low"
+        assert intensity_band(0) == "low"
 
     def test_three_is_low(self):
-        assert _intensity_band(3) == "low"
+        assert intensity_band(3) == "low"
 
     def test_four_is_medium(self):
-        assert _intensity_band(4) == "medium"
+        assert intensity_band(4) == "medium"
 
     def test_six_is_medium(self):
-        assert _intensity_band(6) == "medium"
+        assert intensity_band(6) == "medium"
 
     def test_seven_is_high(self):
-        assert _intensity_band(7) == "high"
+        assert intensity_band(7) == "high"
 
     def test_ten_is_high(self):
-        assert _intensity_band(10) == "high"
+        assert intensity_band(10) == "high"
 
     def test_mid_low(self):
-        assert _intensity_band(1) == "low"
+        assert intensity_band(1) == "low"
 
     def test_mid_medium(self):
-        assert _intensity_band(5) == "medium"
+        assert intensity_band(5) == "medium"
 
     def test_mid_high(self):
-        assert _intensity_band(9) == "high"
+        assert intensity_band(9) == "high"
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +225,7 @@ class TestGetRegenerationAnalytics:
         assert result.byPreset[1].preset == "running"
         assert result.byPreset[1].totalRegenerations == 1
 
-    def test_by_intensity_band_sorted_low_medium_high(self):
+    def test_byintensity_band_sorted_low_medium_high(self):
         _seed_event(intensity=2, session_id="b1")   # low
         _seed_event(intensity=5, session_id="b2")   # medium
         _seed_event(intensity=8, session_id="b3")   # high

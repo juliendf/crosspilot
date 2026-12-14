@@ -61,6 +61,7 @@ from services.storage_training_plans import (  # noqa: F401  (re-exported)
     DEFAULT_TRAINING_PLANS_LIST_LIMIT,
     MAX_TRAINING_PLANS_LIST_LIMIT,
     TRAINING_PLAN_STATUS_ACTIVE,
+    ActivePlanLimitReached,
     count_active_training_plans,
     delete_training_plan,
     get_training_plan,
@@ -68,6 +69,8 @@ from services.storage_training_plans import (  # noqa: F401  (re-exported)
     list_regeneration_events_by_session,
     list_training_plan_sessions,
     list_user_training_plans,
+    release_regeneration_attempt,
+    reserve_regeneration_attempt,
     save_training_plan,
     update_training_plan_session,
 )
@@ -425,4 +428,7 @@ __all__ = [
     "count_active_training_plans",
     "delete_training_plan",
     "list_regeneration_events_by_session",
+    "reserve_regeneration_attempt",
+    "release_regeneration_attempt",
+    "ActivePlanLimitReached",
 ]

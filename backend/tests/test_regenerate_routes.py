@@ -75,16 +75,19 @@ class TestFirstRegeneration:
         await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
         mock_gemini.assert_called_once()
 
-    async def test_first_regen_logs_analytics_event(
-        self, regen_client, mock_gemini, mock_analytics_service
+    async def test_first_regen_reserves_attempt_before_ai(
+        self, regen_client, mock_gemini, mock_analytics_service, mock_storage
     ):
-        """A regeneration event is logged after a successful first regen."""
+        """The regeneration attempt is reserved atomically before the AI call."""
         await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
-        mock_analytics_service.log_generation_event.assert_called_once()
-        call_kwargs = mock_analytics_service.log_generation_event.call_args.kwargs
-        assert call_kwargs["is_regeneration"] is True
-        assert call_kwargs["attempt_number"] == 1
-        assert call_kwargs["session_id"] == VALID_REGEN_PAYLOAD["sessionId"]
+        mock_storage.reserve_regeneration_attempt.assert_called_once_with(
+            session_id=VALID_REGEN_PAYLOAD["sessionId"],
+            user_id=TEST_USER_ID,
+            preset=VALID_REGEN_PAYLOAD["preset"],
+            intensity=VALID_REGEN_PAYLOAD["intensity"],
+        )
+        mock_storage.release_regeneration_attempt.assert_not_called()
+        mock_analytics_service.log_generation_event.assert_not_called()
 
     async def test_first_regen_does_not_increment_workout_count(
         self, regen_client, mock_gemini, mock_analytics_service, mock_storage
@@ -118,13 +121,13 @@ class TestSecondRegeneration:
         )
         assert response.status_code == 200
 
-    async def test_second_regen_logs_attempt_number_2(
-        self, regen_client, mock_gemini, mock_analytics_service, one_existing_regen
+    async def test_second_regen_reserves_attempt_number_2(
+        self, regen_client, mock_gemini, mock_analytics_service, one_existing_regen, mock_storage
     ):
-        """Analytics event for 2nd regen carries attempt_number=2."""
+        """The reserved attempt number for a 2nd regen is 2."""
         await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
-        call_kwargs = mock_analytics_service.log_generation_event.call_args.kwargs
-        assert call_kwargs["attempt_number"] == 2
+        mock_storage.reserve_regeneration_attempt.assert_called_once()
+        assert mock_storage.reserve_regeneration_attempt.call_args.kwargs["user_id"] == TEST_USER_ID
 
     async def test_second_regen_increments_workout_count(
         self, regen_client, mock_gemini, mock_analytics_service, one_existing_regen, mock_storage
@@ -196,11 +199,12 @@ class TestThirdRegeneration:
         await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
         mock_gemini.assert_not_called()
 
-    async def test_third_regen_does_not_log_analytics(
-        self, regen_client, mock_gemini, mock_analytics_service, two_existing_regens
+    async def test_third_regen_does_not_reserve_attempt(
+        self, regen_client, mock_gemini, mock_analytics_service, two_existing_regens, mock_storage
     ):
-        """No analytics event is logged for a rejected over-limit attempt."""
+        """No attempt is reserved for a session at its hard cap."""
         await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
+        mock_storage.reserve_regeneration_attempt.assert_not_called()
         mock_analytics_service.log_generation_event.assert_not_called()
 
 
@@ -371,9 +375,9 @@ class TestRegenerateAIFailure:
         assert response.json()["detail"]["error_code"] == "ai_invalid_response"
 
     async def test_ai_failure_does_not_log_analytics(
-        self, regen_client, mock_analytics_service
+        self, regen_client, mock_analytics_service, mock_storage
     ):
-        """No analytics event is written when the AI call fails."""
+        """A failed AI call releases the reservation so it does not burn the cap."""
         from services.ai_client import AITimeoutError
 
         with patch(
@@ -383,6 +387,11 @@ class TestRegenerateAIFailure:
             await regen_client.post("/api/workouts/regenerate", json=VALID_REGEN_PAYLOAD)
 
         mock_analytics_service.log_generation_event.assert_not_called()
+        mock_storage.release_regeneration_attempt.assert_called_once_with(
+            session_id=VALID_REGEN_PAYLOAD["sessionId"],
+            user_id=TEST_USER_ID,
+            attempt_number=1,
+        )
 
 
 # ---------------------------------------------------------------------------
