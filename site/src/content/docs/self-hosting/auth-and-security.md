@@ -41,6 +41,11 @@ Development environments (`ENVIRONMENT=development`) apply a deterministic fallb
 
 `COOKIE_SECURE=true` over plain HTTP breaks login (the browser refuses to send the cookie) — flip it only after TLS terminates correctly. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/).
 
+## CORS and forwarded headers
+
+- CORS is restricted to explicit origins (`ALLOWED_ORIGINS`), the methods the SPA actually uses (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`) and the headers it sends (`Authorization`, `Content-Type`, `Accept`, `X-Requested-With`). A wildcard `*` in `ALLOWED_ORIGINS` is rejected at startup in production — credentialed requests must come from listed origins only.
+- `X-Forwarded-For` is only honored from trusted peers (`FORWARDED_ALLOW_IPS`, default loopback). The IP-based registration rate limiter keys on the resulting `request.client` address, so a client cannot spoof the header to bypass it. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/#trusted-proxies-forwarded_allow_ips).
+
 ## User management CLI
 
 `backend/cli.py` is the recovery escape hatch, run inside the container:

@@ -41,7 +41,14 @@ USER appuser
 
 EXPOSE 8000
 
+# Trust loopback proxies only by default. Operators fronting CrossPilot with a
+# reverse proxy over a Docker bridge network (Traefik/Caddy/Nginx container)
+# must set FORWARDED_ALLOW_IPS to the proxy's IP or CIDR so uvicorn's
+# ProxyHeadersMiddleware rewrites request.client (used by IP-based rate
+# limiting) instead of trusting spoofable client-supplied X-Forwarded-For.
+ENV FORWARDED_ALLOW_IPS=127.0.0.1,::1
+
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"8000\")}/readyz')"
 
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}\""]

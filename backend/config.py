@@ -176,9 +176,10 @@ class Settings(BaseModel):
             Settings populated from environment variables with spec defaults.
 
         Raises:
-            ValueError: On malformed or disallowed env values.
+            ValueError: On malformed or disallowed env values, including a
+                wildcard ``*`` in ``ALLOWED_ORIGINS`` in production.
         """
-        return cls(
+        settings = cls(
             environment=_get_choice("ENVIRONMENT", "production", ("development", "production")),
             database_url=os.getenv("DATABASE_URL", "sqlite:////data/crosspilot.db"),
             secret_key=os.getenv("SECRET_KEY", ""),
@@ -220,6 +221,27 @@ class Settings(BaseModel):
                 "CUSTOM_KNOWLEDGE_PATH", "/data/custom_knowledge.md"
             ),
         )
+        settings._validate_allowed_origins()
+        return settings
+
+    def _validate_allowed_origins(self) -> None:
+        """Reject a wildcard ``*`` CORS origin in production.
+
+        ``allow_credentials=True`` plus a wildcard origin would let any site
+        make credentialed cross-origin calls to the API. Development keeps the
+        wildcard allowed (it is convenient for local tooling); production
+        must list explicit origins.
+
+        Raises:
+            ValueError: In production when ``*`` appears as an origin entry.
+        """
+        if self.environment != "production":
+            return
+        if "*" in self.allowed_origins_list:
+            raise ValueError(
+                "ALLOWED_ORIGINS must not contain '*' in production. List "
+                "explicit origins, e.g. ALLOWED_ORIGINS=https://crosspilot.example.com"
+            )
 
     @property
     def allowed_origins_list(self) -> list[str]:
