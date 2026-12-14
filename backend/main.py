@@ -131,7 +131,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="CrossPilot API",
     description="Backend API for CrossPilot",
-    version="1.0.0",
+    version="0.1.0",
     lifespan=lifespan,
 )
 

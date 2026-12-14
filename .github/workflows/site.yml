@@ -54,7 +54,7 @@ jobs:
       - run: npm run build
         working-directory: site
         env:
-          APP_VERSION: ${{ vars.APP_VERSION || '1.0.0' }}
+          APP_VERSION: ${{ vars.APP_VERSION || '0.1.0' }}
           SITE_URL: ${{ vars.SITE_URL || 'https://juliendf.github.io' }}
           SITE_BASE: ${{ vars.SITE_BASE || '/crosspilot' }}
 

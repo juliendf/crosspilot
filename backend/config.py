@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "0.1.0"
 
 # Deterministic fallback secret used ONLY in development/pytest so tests and
 # local dev servers keep working without a configured SECRET_KEY.
