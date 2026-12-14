@@ -121,11 +121,44 @@ load_dotenv()
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
+def _genai_http_options(timeout_seconds: float) -> types.HttpOptions:
+    """Build transport-level HTTP options for a ``genai.Client``.
+
+    ``google.genai.types.HttpOptions.timeout`` is expressed in **milliseconds**.
+    The asyncio-level ``wait_for`` timeouts bound the wait but cannot kill the
+    underlying blocking HTTP connection, so the SDK client itself carries the
+    deadline and actually aborts stalled connections.
+
+    Args:
+        timeout_seconds: Request deadline in seconds (``AI_TIMEOUT_SECONDS``).
+
+    Returns:
+        ``HttpOptions`` with the timeout converted to milliseconds.
+    """
+    return types.HttpOptions(timeout=max(1, int(round(timeout_seconds * 1000))))
+
+
+def _build_genai_client(api_key: str) -> genai.Client:
+    """Build a ``genai.Client`` with the configured transport timeout.
+
+    Args:
+        api_key: Google AI Studio API key.
+
+    Returns:
+        ``genai.Client`` whose HTTP connections abort after ``AI_TIMEOUT_SECONDS``.
+    """
+    try:
+        timeout_seconds = get_settings().ai_timeout_seconds
+    except Exception:
+        timeout_seconds = GEMINI_TIMEOUT_SECONDS
+    return genai.Client(api_key=api_key, http_options=_genai_http_options(timeout_seconds))
+
+
 # Configure Gemini
 api_key = os.getenv("GEMINI_API_KEY")
 genai_client: Optional[genai.Client] = None
 if api_key:
-    genai_client = genai.Client(api_key=api_key)
+    genai_client = _build_genai_client(api_key)
 else:
     logger.warning("GEMINI_API_KEY not set")
 
@@ -161,7 +194,7 @@ def _get_db_gemini_client(api_key: str) -> genai.Client:
     key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
     client = _gemini_db_client_cache.get(key_hash)
     if client is None:
-        client = genai.Client(api_key=api_key)
+        client = _build_genai_client(api_key)
         _gemini_db_client_cache[key_hash] = client
     return client
 
@@ -1507,7 +1540,7 @@ async def chat_with_coach(
         return
 
     # Built-in Gemini path: the chat object owns history + tool config.
-    chat_sdk_client, chat_model_name, _chat_timeout = _get_gemini_runtime()
+    chat_sdk_client, chat_model_name, chat_timeout = _get_gemini_runtime()
     chat = chat_sdk_client.chats.create(
         model=chat_model_name,
         config=chat_config,
@@ -1515,9 +1548,20 @@ async def chat_with_coach(
     )
 
     try:
-        response = await asyncio.to_thread(
-            chat.send_message_stream, workout_context + message
+        response = await asyncio.wait_for(
+            asyncio.to_thread(chat.send_message_stream, workout_context + message),
+            timeout=chat_timeout,
         )
+    except asyncio.TimeoutError:
+        logger.warning("Gemini chat stream open timed out after %.1fs", chat_timeout)
+        async for event in _yield_chat_recovery_events(
+            update_request=update_request,
+            message=message,
+            context=context,
+            user_profile=user_profile,
+        ):
+            yield event
+        return
     except Exception:
         logger.exception("Gemini chat failed before streaming started")
         async for event in _yield_chat_recovery_events(
@@ -1532,7 +1576,10 @@ async def chat_with_coach(
     try:
         response_iter = iter(response)
         while True:
-            chunk = await asyncio.to_thread(_next_chunk, response_iter)
+            chunk = await asyncio.wait_for(
+                asyncio.to_thread(_next_chunk, response_iter),
+                timeout=chat_timeout,
+            )
             if chunk is _STREAM_END:
                 break
             if chunk.parts:
@@ -1576,6 +1623,17 @@ async def chat_with_coach(
                         text_emitted = True
                         full_response += chunk.text
                         yield {"type": "text", "content": chunk.text}
+    except asyncio.TimeoutError:
+        logger.warning("Gemini chat stream read timed out after %.1fs", chat_timeout)
+        async for event in _yield_chat_recovery_events(
+            update_request=update_request,
+            message=message,
+            context=context,
+            user_profile=user_profile,
+            partial_response=text_emitted,
+        ):
+            yield event
+        return
     except Exception:
         logger.exception("Gemini chat stream interrupted")
         async for event in _yield_chat_recovery_events(
@@ -1587,6 +1645,15 @@ async def chat_with_coach(
         ):
             yield event
         return
+    finally:
+        # Release the SDK stream cleanly; MagicMock responses in tests expose
+        # ``close`` too, so only call it when it exists and is callable.
+        close = getattr(response, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+            except Exception:
+                logger.debug("Failed to close Gemini chat stream", exc_info=True)
 
     if not tool_called and update_request:
         if not await _chat_generation_allowed(user_id, user_tier, internal_call):

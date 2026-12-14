@@ -7,10 +7,15 @@ with the Gemini API fully mocked.
 Coverage target: 80%+ (from 12%).
 """
 
-import pytest
+import hashlib
 import json
+import time
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock, AsyncMock
 
+import pytest
+
+from config import reset_settings_cache
 from services import gemini_service
 from models.workout import GeneratedWorkout
 from services.ai_client import AIInvalidResponseError, AINonTransientError, AITransientError
@@ -975,3 +980,187 @@ class TestIsUpdateRequest:
 
         assert not any(event["type"] == "workout_update" for event in events)
         assert any("unchanged" in event.get("content", "").lower() for event in events)
+
+
+# ---------------------------------------------------------------------------
+# Chat streaming timeouts + transport-level HTTP options (issue #26)
+# ---------------------------------------------------------------------------
+
+class _StalledStream:
+    """Iterable stream that stalls on ``__next__`` and records ``close()``."""
+
+    def __init__(self, chunks=None, stall_seconds: float = 2.0):
+        self._chunks = list(chunks or [])
+        self._stall_seconds = stall_seconds
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._chunks:
+            return self._chunks.pop(0)
+        time.sleep(self._stall_seconds)
+        raise StopIteration
+
+    def close(self):
+        self.closed = True
+
+
+class TestChatStreamTimeouts:
+    """A stalled Gemini chat stream must terminate within the chat timeout."""
+
+    TIMEOUT = 0.05
+    CONTEXT = {"title": "WOD", "timerConfig": {"type": "AMRAP", "durationMinutes": 20}}
+
+    def _patched(self, client, chat_timeout=TIMEOUT):
+        return patch.object(
+            gemini_service,
+            "_get_gemini_runtime",
+            return_value=(client, "gemini-test-model", chat_timeout),
+        )
+
+    @pytest.mark.asyncio
+    async def test_stream_open_timeout_emits_recovery_event(self):
+        """A stalled send_message_stream terminates within the timeout."""
+        chat = MagicMock()
+        chat.send_message_stream.side_effect = lambda *_args, **_kwargs: time.sleep(2)
+        client = MagicMock()
+        client.chats.create.return_value = chat
+
+        start = time.monotonic()
+        with patch.object(gemini_service, "_load_knowledge_base", return_value="KB"), \
+             self._patched(client):
+            events = [
+                e
+                async for e in gemini_service.chat_with_coach(
+                    message="How should I pace this?",
+                    history=[],
+                    internal_call=True,
+                    context=self.CONTEXT,
+                )
+            ]
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 5
+        assert events == [{
+            "type": "text",
+            "content": "I'm having trouble responding right now. Please try again in a moment.",
+        }]
+
+    @pytest.mark.asyncio
+    async def test_chunk_read_timeout_closes_stream_and_recovers(self):
+        """A stalled _next_chunk terminates, closes the stream and recovers."""
+        stream = _StalledStream()
+        chat = MagicMock()
+        chat.send_message_stream.return_value = stream
+        client = MagicMock()
+        client.chats.create.return_value = chat
+
+        start = time.monotonic()
+        with patch.object(gemini_service, "_load_knowledge_base", return_value="KB"), \
+             self._patched(client):
+            events = [
+                e
+                async for e in gemini_service.chat_with_coach(
+                    message="How should I pace this?",
+                    history=[],
+                    internal_call=True,
+                    context=self.CONTEXT,
+                )
+            ]
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 5
+        assert stream.closed is True
+        assert events == [{
+            "type": "text",
+            "content": "I'm having trouble responding right now. Please try again in a moment.",
+        }]
+
+    @pytest.mark.asyncio
+    async def test_mid_stream_timeout_after_partial_text(self):
+        """Timeout after partial text mentions the dropped connection."""
+        first_chunk = SimpleNamespace(parts=[SimpleNamespace(function_call=None)], text="Keep pushing!")
+        stream = _StalledStream(chunks=[first_chunk])
+        chat = MagicMock()
+        chat.send_message_stream.return_value = stream
+        client = MagicMock()
+        client.chats.create.return_value = chat
+
+        start = time.monotonic()
+        with patch.object(gemini_service, "_load_knowledge_base", return_value="KB"), \
+             self._patched(client):
+            events = [
+                e
+                async for e in gemini_service.chat_with_coach(
+                    message="How should I pace this?",
+                    history=[],
+                    internal_call=True,
+                    context=self.CONTEXT,
+                )
+            ]
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 5
+        assert stream.closed is True
+        assert events == [
+            {"type": "text", "content": "Keep pushing!"},
+            {"type": "text", "content": "Connection dropped before I could finish. Send that again and I'll retry."},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_stream_open_timeout_on_update_request_recovers(self):
+        """A stalled stream during an update request yields the unchanged guidance."""
+        chat = MagicMock()
+        chat.send_message_stream.side_effect = lambda *_args, **_kwargs: time.sleep(2)
+        client = MagicMock()
+        client.chats.create.return_value = chat
+
+        with patch.object(gemini_service, "_load_knowledge_base", return_value="KB"), \
+             self._patched(client):
+            events = [
+                e
+                async for e in gemini_service.chat_with_coach(
+                    message="Make it shorter",
+                    history=[],
+                    internal_call=True,
+                    context=self.CONTEXT,
+                )
+            ]
+
+        assert events == [{
+            "type": "text",
+            "content": "I couldn't safely change the workout right now. Your current workout is unchanged. Try again with a simpler request like 'make it shorter' or 'swap running for rowing'.",
+        }]
+
+
+class TestGenaiTransportTimeout:
+    """``genai.Client`` must carry a transport-level HTTP timeout (ms)."""
+
+    def test_build_genai_client_converts_seconds_to_milliseconds(self, monkeypatch):
+        monkeypatch.setenv("AI_TIMEOUT_SECONDS", "55")
+        reset_settings_cache()
+        try:
+            with patch.object(gemini_service.genai, "Client", return_value=MagicMock()) as client_cls:
+                gemini_service._build_genai_client("key")
+            kwargs = client_cls.call_args.kwargs
+            assert kwargs["http_options"].timeout == 55000
+        finally:
+            reset_settings_cache()
+
+    def test_db_gemini_client_has_transport_timeout(self):
+        unique_key = "transport-timeout-check-key"
+        try:
+            with patch.object(gemini_service.genai, "Client", return_value=MagicMock()) as client_cls:
+                gemini_service._get_db_gemini_client(unique_key)
+            kwargs = client_cls.call_args.kwargs
+            assert kwargs["http_options"].timeout == 20000
+        finally:
+            gemini_service._gemini_db_client_cache.pop(
+                hashlib.sha256(unique_key.encode("utf-8")).hexdigest(), None
+            )
+
+    def test_http_options_helper_converts_and_floors(self):
+        assert gemini_service._genai_http_options(20.0).timeout == 20000
+        assert gemini_service._genai_http_options(0.5).timeout == 500
