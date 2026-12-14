@@ -81,13 +81,9 @@ const AdminDashboard: React.FC = () => {
     };
 
     const handleSaveUser = async (userId: string, data: Partial<UserProfile>) => {
-        try {
-            const response = await apiClient.put<UserProfile>(`/api/admin/users/${userId}`, data);
-            setUsers(prev => prev.map(u => u.id === userId ? { ...u, ...response.data } : u));
-            setUserToEdit(null);
-        } catch (error) {
-            console.error("Failed to save user", error);
-        }
+        const response = await apiClient.put<UserProfile>(`/api/admin/users/${userId}`, data);
+        setUsers(prev => prev.map(u => u.id === userId ? { ...u, ...response.data } : u));
+        // Errors are rethrown so EditUserModal keeps the form open and shows why.
     };
 
     const initiateDelete = (user: UserProfile) => {

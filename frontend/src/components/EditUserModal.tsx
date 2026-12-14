@@ -18,6 +18,7 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
 }) => {
     const [editForm, setEditForm] = useState<Partial<UserProfile>>({});
     const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         if (user) {
@@ -36,11 +37,13 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
 
     const handleSave = async () => {
         setSaving(true);
+        setError(null);
         try {
             await onSave(user.id!, editForm);
             onClose();
         } catch (error) {
             console.error(error);
+            setError('Failed to update user. Please try again.');
         } finally {
             setSaving(false);
         }
@@ -73,8 +76,9 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
                             <input
                                 type="text"
                                 value={editForm.name || ''}
-                                disabled
-                                className="w-full bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-zinc-500 cursor-not-allowed"
+                                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                                maxLength={100}
+                                className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-white focus:border-cp-yellow focus:outline-none focus:ring-1 focus:ring-cp-yellow"
                             />
                         </div>
                         <div>
@@ -104,8 +108,8 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
                             <label className="block text-sm text-zinc-400 mb-1">Fitness Level</label>
                             <select
                                 value={editForm.fitness_level || 'Intermediate'}
-                                disabled
-                                className="w-full bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-zinc-500 cursor-not-allowed appearance-none"
+                                onChange={(e) => setEditForm({ ...editForm, fitness_level: e.target.value as UserProfile['fitness_level'] })}
+                                className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-white focus:border-cp-yellow focus:outline-none focus:ring-1 focus:ring-cp-yellow"
                             >
                                 <option value="Beginner">Beginner</option>
                                 <option value="Intermediate">Intermediate</option>
@@ -114,6 +118,12 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
                             </select>
                         </div>
                     </div>
+
+                    {error && (
+                        <div className="bg-red-500/10 border border-red-500/20 rounded p-3 text-sm text-red-200">
+                            {error}
+                        </div>
+                    )}
                 </div>
 
                 <div className="flex items-center justify-end gap-3 p-4 border-t border-zinc-800 bg-zinc-900/50">

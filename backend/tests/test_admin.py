@@ -117,6 +117,36 @@ class TestUpdateUser:
         assert resp.status_code == 200
         assert resp.json()["role"] == "admin"
 
+    async def test_update_user_name_and_fitness_level_persisted(self, admin_client, mock_admin_service):
+        """Admin update of name and fitness_level is forwarded to the service
+        and the returned profile reflects the persisted values."""
+        updated = UserProfile(
+            id="user-1",
+            name="Renamed Athlete",
+            email="jane@example.com",
+            fitness_level=FitnessLevel.PRO,
+            tier=UserTier.PREMIUM,
+            role=UserRole.USER,
+            beta_approved=True,
+        )
+        mock_admin_service.update_user.return_value = updated
+
+        resp = await admin_client.put(
+            "/api/admin/users/user-1",
+            json={"name": "Renamed Athlete", "fitness_level": "Pro"},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["name"] == "Renamed Athlete"
+        assert body["fitness_level"] == "Pro"
+
+        # The update payload must not be silently stripped.
+        assert mock_admin_service.update_user.call_count == 1
+        forwarded = mock_admin_service.update_user.call_args[0][1]
+        assert forwarded.name == "Renamed Athlete"
+        assert forwarded.fitness_level == FitnessLevel.PRO
+
     async def test_update_user_rejected_for_regular_user(self, client):
         """Regular user gets 403."""
         resp = await client.put(

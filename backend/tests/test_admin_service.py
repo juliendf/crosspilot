@@ -194,34 +194,36 @@ class TestUpdateUserService:
         assert result.role == UserRole.ADMIN
 
     @pytest.mark.asyncio
-    async def test_update_strips_name_field(self):
-        """Admin should not be able to update name via admin endpoint."""
+    async def test_update_persists_name_field(self):
+        """Admin can update a user's name via the admin endpoint."""
         existing = _mock_user_data("u1")
-        updated = _mock_user_data("u1")
+        updated = _mock_user_data("u1", name="Renamed User")
 
         with patch.object(admin_service, "get_user_profile", side_effect=[existing, updated]), \
              patch.object(admin_service, "update_user_profile") as mock_update:
-            update = AdminUserProfileUpdate(name="Hacked Name", tier=UserTier.PREMIUM)
-            await admin_service.update_user_service("u1", update)
+            update = AdminUserProfileUpdate(name="Renamed User", tier=UserTier.PREMIUM)
+            result = await admin_service.update_user_service("u1", update)
 
         call_args = mock_update.call_args[0]
         update_data = call_args[1]
-        assert "name" not in update_data
+        assert update_data["name"] == "Renamed User"
+        assert result.name == "Renamed User"
 
     @pytest.mark.asyncio
-    async def test_update_strips_fitness_level_field(self):
-        """Admin should not be able to update fitness_level via admin endpoint."""
+    async def test_update_persists_fitness_level_field(self):
+        """Admin can update a user's fitness_level via the admin endpoint."""
         existing = _mock_user_data("u1")
-        updated = _mock_user_data("u1")
+        updated = _mock_user_data("u1", fitness_level="Advanced")
 
         with patch.object(admin_service, "get_user_profile", side_effect=[existing, updated]), \
              patch.object(admin_service, "update_user_profile") as mock_update:
             update = AdminUserProfileUpdate(fitness_level=FitnessLevel.ADVANCED)
-            await admin_service.update_user_service("u1", update)
+            result = await admin_service.update_user_service("u1", update)
 
         call_args = mock_update.call_args[0]
         update_data = call_args[1]
-        assert "fitness_level" not in update_data
+        assert update_data["fitness_level"] == FitnessLevel.ADVANCED
+        assert result.fitness_level == FitnessLevel.ADVANCED
 
     @pytest.mark.asyncio
     async def test_update_user_not_found_raises_404(self):
