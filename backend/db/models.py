@@ -68,6 +68,9 @@ class User(Base):
     tier: Mapped[str] = mapped_column(String(16), default="free")
     role: Mapped[str] = mapped_column(String(16), default="user")
     beta_approved: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Bumped on password change / admin reset so outstanding JWT access
+    # tokens (which embed the value as the "tv" claim) stop verifying.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # age, gender, additional_info, primary_goal, target_race_date,
     # training_days_per_week, preferred_session_duration, current_injuries,
     # movement_restrictions, medical_conditions, hyrox_experience,

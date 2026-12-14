@@ -131,6 +131,7 @@ async def reset_password_service(target_user_id: str) -> dict:
 
     from services.auth_service import (
         hash_password,
+        increment_token_version,
         revoke_all_refresh_tokens,
     )
 
@@ -145,6 +146,9 @@ async def reset_password_service(target_user_id: str) -> dict:
     await asyncio.to_thread(update_user_profile, target_user_id, {
         "password_hash": hashed,
     })
+    # Invalidate outstanding access tokens: they carry the previous
+    # token_version as their "tv" claim and now fail verification.
+    await asyncio.to_thread(increment_token_version, target_user_id)
     await asyncio.to_thread(revoke_all_refresh_tokens, target_user_id)
 
     return {"temporaryPassword": temporary_password}

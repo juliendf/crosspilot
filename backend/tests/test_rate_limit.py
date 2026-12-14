@@ -94,9 +94,9 @@ class TestUserProfile:
 
         response = await client.get("/api/users/profile")
 
-        # get_user_profile returns {} which is falsy, so it creates defaults
-        # But then the code continues with that empty dict + defaults added
-        assert response.status_code == 200
+        # An empty profile (deleted account) must be rejected, not recreated.
+        assert response.status_code == 401
+        mock_storage.update_user_profile.assert_not_called()
 
     async def test_update_profile(self, client, mock_storage, mock_rate_limit_usage):
         """Successfully update profile fields."""
