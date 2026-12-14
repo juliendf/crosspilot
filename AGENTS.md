@@ -1,6 +1,6 @@
 # AGENTS
 
-CrossPilot is an AI-powered Hyrox/CrossFit hybrid training platform. This file is the single source of truth for agent instructions; read `TECHNICAL_SPEC.md` and `REQUIREMENTS.md` before touching code.
+CrossPilot is an AI-powered Hyrox/CrossFit hybrid training platform. This file is the single source of truth for agent instructions; for user-facing and self-hosting documentation, see `site/src/content/docs/`.
 
 Stack: React 18 + Vite + Tailwind frontend, FastAPI + Python backend, SQLAlchemy (SQLite by default, PostgreSQL optional), local email/password auth (Argon2id + JWT), and a dual-provider AI layer (Gemini by default, any OpenAI-compatible endpoint for Ollama/OpenRouter/OpenAI). Ships as a single Docker container for self-hosting (`docker-compose.yml`).
 
@@ -12,7 +12,7 @@ Stack: React 18 + Vite + Tailwind frontend, FastAPI + Python backend, SQLAlchemy
 backend/
 ├── main.py                        # App init, CORS, static SPA serving, router registration
 ├── config.py                      # Typed Settings from env vars (single source of config)
-├── cli.py                         # Management CLI (create admin, etc.)
+├── cli.py                         # Management CLI (reset-password, promote-admin)
 ├── api/
 │   ├── routes/                    # HTTP endpoints (config, auth, workouts, chat, users, admin, wods, feedback, training_plans, training_plan_sessions)
 │   ├── middleware/auth.py         # Local JWT bearer verification (AUTH_MODE=none bypasses it)
@@ -45,7 +45,7 @@ backend/
 
 - AI providers: `AI_PROVIDER=gemini` (default, model `gemini-3.5-flash-lite`, override with `GEMINI_MODEL`) or `AI_PROVIDER=openai_compatible` (`AI_BASE_URL`, `AI_MODEL`, optional `AI_API_KEY`) for Ollama, OpenRouter or OpenAI. Streaming is used for chat; Coach H calls the `update_workout` tool to modify workouts mid-conversation when the endpoint supports tools (`AI_SUPPORTS_TOOLS=auto|true|false`).
 - Database: SQLAlchemy via `DATABASE_URL` — default `sqlite:////data/crosspilot.db` (persisted to `./data/` in Docker), optional `postgresql+psycopg://...` via `docker-compose.postgres.yml`. Schema migrations live in `backend/alembic/`.
-- Auth: local email/password (`/api/auth/*`). Argon2id password hashing, short-lived HS256 JWT access token, opaque refresh token in an HttpOnly cookie. `get_current_user_id` guards protected routes; in `AUTH_MODE=none` every request is authenticated as the single default user (homelab mode — never expose publicly). The first account created through the Setup Wizard, or any login matching `ADMIN_EMAIL`, becomes admin.
+- Auth: local email/password (`/api/auth/*`). Argon2id password hashing, short-lived HS256 JWT access token, opaque refresh token in an HttpOnly cookie. `get_current_user_id` guards protected routes; in `AUTH_MODE=none` every request is authenticated as the single default user (homelab mode — never expose publicly). Admin promotion happens at **registration only**: when `ADMIN_EMAIL` is set, only a registration whose email matches it exactly is promoted to admin (the first registrant stays a regular user); when `ADMIN_EMAIL` is unset, the first account created through the Setup Wizard becomes admin, guarded by a transactional bootstrap marker so concurrent registrations yield at most one admin.
 - Rate limits by tier: free (7/week), premium (30/week), elite (unlimited). Disabled by default for self-hosting (`ENABLE_RATE_LIMITS=false`); atomic upsert counters in the `rate_limits` table.
 
 ### Frontend (React 18 + TypeScript + Vite)
@@ -70,6 +70,9 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 
 | Method | Path | Description |
 |--------|------|-------------|
+| GET | `/readyz` | Unauthenticated readiness: database check, 200 `{"status":"ready","checks":{...}}` / 503 `{"status":"not_ready",...}` |
+| GET | `/healthz` | Unauthenticated liveness: `{"status":"healthy","commit_sha":...}` |
+| GET | `/health` | Legacy alias of `/healthz` |
 | GET | `/api/config` | Public non-secret runtime flags (`authMode`, `allowRegistration`, `aiProvider`, `needsSetup`, ...) |
 | POST | `/api/auth/register` | Create an account (invite code when `REQUIRE_INVITE_CODE=true`) |
 | POST | `/api/auth/login` | Email/password login (Argon2id) -> JWT + refresh cookie |
@@ -94,7 +97,26 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 | POST | `/api/training-plan/{id}/sessions/{sid}/generate` | Generate (or return cached) full workout for one plan session; adaptive context from recent completed/skipped feedback (rate-limited, cached hits cost no quota) |
 | PATCH | `/api/training-plan/{id}/sessions/{sid}` | Update session status, perceived difficulty and notes; sets `completedAt` and recomputes `completedSessionsCount` |
 
-Admin, WODs and feedback routers live under `/api/admin` (incl. `GET/PUT /api/admin/ai-settings` and `POST /api/admin/ai-settings/test`, gated by `ALLOW_UI_AI_CONFIG`), `/api/wods` and `/api/feedback`. `GET /readyz` is the unauthenticated health endpoint used by the container healthcheck.
+Admin, WODs and feedback routers live under `/api/admin` (incl. `GET/PUT /api/admin/ai-settings`, `POST /api/admin/ai-settings/test` and `POST /api/admin/ai-settings/models`, gated by `ALLOW_UI_AI_CONFIG`), `/api/wods` and `/api/feedback`. Health endpoints: `GET /readyz` (unauthenticated readiness with database check, used by the container healthcheck), `GET /healthz` and `GET /health` (legacy alias, basic liveness).
+
+## Documentation Sync (Mandatory in Same PR)
+
+Documentation is part of the change, not a follow-up. **Every PR that changes behavior must update the affected documentation in the same PR** — a PR that documents nothing but changes one of the surfaces below is incomplete and must not be opened. Reviewers reject PRs with stale docs.
+
+| If the change touches... | Update in the same PR |
+|---|---|
+| Environment variables (new, removed, renamed, defaults) | `.env.example`, `backend/config.py`, `README.md`, `site/src/content/docs/reference/environment.md` |
+| API routes, request/response schemas, health endpoints | `AGENTS.md` (routes table), `site/src/content/docs/reference/api.md` |
+| Auth, security, rate limits, cookies, reverse-proxy behavior | `AGENTS.md`, `site/src/content/docs/self-hosting/auth-and-security.md`, `site/src/content/docs/self-hosting/reverse-proxy.md`, `site/src/content/docs/start/quickstart.md` |
+| CLI commands, Dockerfiles, compose files, migrations | `AGENTS.md`, `site/src/content/docs/self-hosting/docker.md`, `README.md` |
+| Presets, user-facing features, AI providers | `README.md`, `site/src/content/docs/start/why.md`, `site/src/content/docs/start/first-workout.md`, `site/src/content/docs/self-hosting/ai-providers.md` |
+| Test fixtures, test counts, runner setup | `docs/testing.md`, `AGENTS.md`, `site/src/content/docs/architecture/development.md` |
+
+Before opening a PR, if any `site/` file was touched, run the docs build and link check locally — both must pass:
+
+```bash
+cd site && npm ci && ASTRO_TELEMETRY_DISABLED=1 npm run build && npm run check:links
+```
 
 ## Working on issues
 
@@ -142,7 +164,7 @@ source venv/bin/activate                                                  # alwa
 cd backend && pip install -r requirements.txt -r requirements-dev.txt     # sync runtime + test deps
 cd backend && uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
-# Tests (831 tests, 90% coverage floor enforced in CI, ~8s)
+# Tests (907 tests, 90% coverage floor enforced in CI, ~9s)
 make test                                         # full suite
 make test-v                                       # verbose
 make test-cov                                     # with coverage + HTML report
@@ -246,4 +268,3 @@ Every new backend module needs at least: one success test, one edge case, one fa
 - Keep all git worktrees inside `.worktree/` at the main repo root (git-ignored); never create or attempt to create worktrees or working directories outside the repository (such as `../...`).
 - Mention commands, env changes, or doc updates in commit messages.
 - No Cursor rules (`.cursor/rules/`) or Copilot rules (`.github/copilot-instructions.md`) exist currently.
-- Future work ideas go in `planning/future_work.md` using the template at `planning/templates/future_work_template.md`.

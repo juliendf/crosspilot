@@ -14,7 +14,10 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `SECRET_KEY` | *(none)* | Required in production when `AUTH_MODE=local`. At least 32 characters; signs session tokens. Generate with `openssl rand -hex 32`. |
 | `ENVIRONMENT` | `production` | `development` or `production`. `development` applies a fallback `SECRET_KEY` with a warning (dev/tests only). |
 | `DATABASE_URL` | `sqlite:////data/crosspilot.db` | SQLAlchemy database URL. Use `postgresql+psycopg://...` for PostgreSQL (handled by `docker-compose.postgres.yml`). |
-| `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml` (compose-only; the container always listens on 8000). |
+| `AUTO_MIGRATE` | `true` | Apply pending Alembic migrations at application start (FastAPI lifespan `run_migrations()`). Set `false` to manage migrations yourself (the test suite does). No-op for in-memory SQLite databases. |
+| `PORT` | `8000` | Port uvicorn binds to **inside** the container (`${PORT:-8000}` in the `Dockerfile` CMD). You rarely need to change it — publish a different host port with `CROSSPILOT_PORT` instead. |
+| `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml` (compose-only, maps to container port 8000). |
+| `COMMIT_SHA` | *(none)* | Build/commit identifier reported by `GET /health` and `GET /healthz` (`"unknown"` when unset). Unset in the official image; set at runtime or in a custom build if you want a build identifier. |
 | `TZ` | `UTC` | Container timezone — affects workout scheduling and week boundaries. |
 
 ## Auth & access
@@ -25,7 +28,7 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `ALLOW_REGISTRATION` | `true` | Allow new sign-ups. |
 | `REQUIRE_INVITE_CODE` | `false` | Require an invite code at registration. |
 | `INVITE_CODE` | *(none)* | The invite code checked when `REQUIRE_INVITE_CODE=true`. Legacy `BETA_CODE` is still accepted as a fallback. |
-| `ADMIN_EMAIL` | *(none)* | Email promoted to admin on registration/login (unlocks `/api/admin` and the admin dashboard). |
+| `ADMIN_EMAIL` | *(none)* | When set, only a registration with this exact email is promoted to admin (unlocks `/api/admin` and the admin dashboard). Promotion happens at registration only, never on login. When unset, the first account created through the Setup Wizard becomes admin. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
 | `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS behind a reverse proxy, so auth cookies are marked `Secure`. |

@@ -60,4 +60,4 @@ so auth cookies are marked `Secure`. The app also reads `X-Forwarded-Proto` (the
 2. SSE unbuffered: `flush_interval -1` (Caddy) or `proxy_buffering off` (Nginx).
 3. `X-Forwarded-Proto` forwarded.
 4. `COOKIE_SECURE=true` in `.env`.
-5. `curl -s https://crosspilot.example.com/readyz` returns ok.
+5. `curl -s https://crosspilot.example.com/readyz` returns `{"status":"ready","checks":{"api":"healthy","database":"healthy"}}` (HTTP 503 `{"status":"not_ready",...}` if the database is unreachable). `GET /healthz` (and the legacy `GET /health` alias) returns a lightweight `{"status":"healthy","commit_sha":"..."}` liveness payload.
