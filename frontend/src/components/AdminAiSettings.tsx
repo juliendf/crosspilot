@@ -84,7 +84,10 @@ const AdminAiSettings: React.FC<AdminAiSettingsProps> = ({ embedded = false, onA
         setSettings(s);
         setProvider(s.provider);
         setBaseUrl(s.baseUrl);
-        setModel(s.model);
+        // On a fresh install (env defaults with no API key yet), keep Model
+        // empty so the field displays its placeholder instead of prefilling text.
+        const isFreshDefault = s.source === 'env' && !s.hasApiKey;
+        setModel(isFreshDefault ? '' : s.model);
         setTimeoutSeconds(s.timeoutSeconds);
         setSupportsJsonMode(s.supportsJsonMode);
         setSupportsTools(s.supportsTools);
