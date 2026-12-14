@@ -27,11 +27,7 @@ CrossPilot is designed to be safe on a home network, but a self-hosted instance 
    ```
    It signs session tokens; a weak or default key allows token forgery.
 
-2. **Serve over TLS/HTTPS** behind a reverse proxy (Caddy or Nginx — snippets in the README) and set:
-   ```bash
-   COOKIE_SECURE=true
-   ```
-   so authentication cookies are only sent over HTTPS.
+2. **Serve over TLS/HTTPS** behind a reverse proxy (Caddy or Nginx — snippets in the README). With `ENVIRONMENT=production` the default, authentication cookies are marked `Secure` automatically (`COOKIE_SECURE` defaults to `true`); set `COOKIE_SECURE=false` only for deliberate plain-HTTP use. Baseline security headers (nosniff, framing, referrer policy, permissions policy, report-only CSP) are attached by the app, and HSTS is emitted once HTTPS is active.
 
 3. **`AUTH_MODE=none` is LAN-only.** It disables login entirely and authenticates every request as the single default user. Never combine it with public/internet exposure or port forwarding. Use `AUTH_MODE=local` with real accounts for anything reachable beyond your network.
 

@@ -37,9 +37,20 @@ Development environments (`ENVIRONMENT=development`) apply a deterministic fallb
 |---|---|---|
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
-| `COOKIE_SECURE` | `false` | Mark the auth cookie `Secure`. Set **`true` once HTTPS is active** behind a reverse proxy. |
+| `COOKIE_SECURE` | `true` in production, `false` in development | Mark the auth cookie `Secure`. Defaults to `true` when `ENVIRONMENT=production` (HTTPS deployments); set **`false` explicitly** only while serving over plain HTTP (local dev). An explicit value always wins over the default. |
 
-`COOKIE_SECURE=true` over plain HTTP breaks login (the browser refuses to send the cookie) — flip it only after TLS terminates correctly. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/).
+`COOKIE_SECURE` defaults to `true` in production, so a deployment behind TLS is safe by default. Serving production over plain HTTP breaks login (the browser refuses to send a `Secure` cookie) — either terminate TLS (see [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/)) or set `COOKIE_SECURE=false` explicitly while on HTTP.
+
+## Security headers
+
+The backend attaches baseline security headers to every HTTP response, and the bundled `frontend/nginx.conf` sets the same headers for direct SPA serving:
+
+- `X-Content-Type-Options: nosniff`
+- `X-Frame-Options: DENY`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- `Content-Security-Policy-Report-Only` — a starter policy in report-only mode so the SPA/PWA service worker can be validated against real browser reports before enforcing.
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains` — emitted **only** when `ENVIRONMENT=production` and `COOKIE_SECURE=true` (i.e. HTTPS is expected). It is never sent in development or over plain HTTP, where advertising HSTS would lock browsers into HTTPS they cannot reach.
 
 ## CORS and forwarded headers
 
@@ -66,5 +77,5 @@ docker exec crosspilot python -m cli promote-admin <email>
 - Generate `SECRET_KEY` with `openssl rand -hex 32`; treat it like a password.
 - Keep `AUTH_MODE=none` instances off the public internet, or front them with a proxy that enforces access control.
 - Set `ALLOW_REGISTRATION=false` after your household's accounts exist.
-- Put TLS in front of the container (see [Reverse proxy](/self-hosting/reverse-proxy/)) and then set `COOKIE_SECURE=true`.
+- Put TLS in front of the container (see [Reverse proxy](/self-hosting/reverse-proxy/)). With `ENVIRONMENT=production` the cookie is already `Secure` by default; set `COOKIE_SECURE=false` only for deliberate plain-HTTP use.
 - Rate limits (`ENABLE_RATE_LIMITS`) are off by default for self-hosting; turn them on if you expose registration publicly.

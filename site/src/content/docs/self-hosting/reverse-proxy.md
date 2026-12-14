@@ -42,17 +42,21 @@ location / {
 }
 ```
 
-Terminate TLS with certbot or your usual setup. `proxy_read_timeout` is raised because generation can take longer than Nginx's default 60s.
+Terminate TLS with certbot or your usual setup. With `ENVIRONMENT=production` (the default) auth cookies are already marked `Secure` — `COOKIE_SECURE` defaults to `true` in production, so no extra flag is needed. Set `COOKIE_SECURE=false` in `.env` only if you deliberately serve over plain HTTP. `proxy_read_timeout` is raised because generation can take longer than Nginx's default 60s.
 
 ## After HTTPS is live
 
-Set in `.env` and restart:
+Nothing to do for cookies when `ENVIRONMENT=production`: `COOKIE_SECURE` defaults to `true`, so auth cookies are marked `Secure` and HSTS (`Strict-Transport-Security: max-age=31536000; includeSubDomains`) is emitted automatically once the cookie is secure. The app also reads `X-Forwarded-Proto` (the container starts uvicorn with `--proxy-headers`), so requests arriving over TLS are reported correctly.
+
+Only if you set `ENVIRONMENT=development` (or explicitly `COOKIE_SECURE=false`) do you need to flip `COOKIE_SECURE=true` in `.env` once HTTPS is live:
 
 ```bash
 COOKIE_SECURE=true
 ```
 
-so auth cookies are marked `Secure`. The app also reads `X-Forwarded-Proto` (the container starts uvicorn with `--proxy-headers`), so requests arriving over TLS are reported correctly.
+## Security headers
+
+The backend attaches baseline security headers to every response (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, a report-only CSP, and HSTS in production). You do not need to duplicate them at the proxy; if your proxy adds its own, keep the values consistent rather than stacking conflicting headers.
 
 ## Trusted proxies (FORWARDED_ALLOW_IPS)
 
@@ -76,5 +80,5 @@ Then verify the trust chain: `docker compose exec crosspilot sh -c 'ps aux | gre
 2. SSE unbuffered: `flush_interval -1` (Caddy) or `proxy_buffering off` (Nginx).
 3. `X-Forwarded-Proto` forwarded.
 4. `FORWARDED_ALLOW_IPS` in `.env` matches how the proxy reaches the container (default `127.0.0.1,::1` covers a host-installed proxy; container proxies need their IP or CIDR — see [Trusted proxies](#trusted-proxies-forwarded_allow_ips)).
-5. `COOKIE_SECURE=true` in `.env`.
+5. Cookies `Secure` (automatic with `ENVIRONMENT=production`, which defaults `COOKIE_SECURE` to `true`; set it explicitly only for a non-default setup).
 6. `curl -s https://crosspilot.example.com/readyz` returns `{"status":"ready","checks":{"api":"healthy","database":"healthy"}}` (HTTP 503 `{"status":"not_ready",...}` if the database is unreachable). `GET /healthz` (and the legacy `GET /health` alias) returns a lightweight `{"status":"healthy","commit_sha":"..."}` liveness payload.

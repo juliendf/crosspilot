@@ -147,6 +147,8 @@ class Settings(BaseModel):
     # --- Auth tokens ---
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 30
+    # Field default kept False for direct instantiation (tests); from_env()
+    # derives the real default from ENVIRONMENT (see cookie_secure_default).
     cookie_secure: bool = False
 
     # --- AI provider ---
@@ -179,8 +181,11 @@ class Settings(BaseModel):
             ValueError: On malformed or disallowed env values, including a
                 wildcard ``*`` in ``ALLOWED_ORIGINS`` in production.
         """
+        environment = _get_choice(
+            "ENVIRONMENT", "production", ("development", "production")
+        )
         settings = cls(
-            environment=_get_choice("ENVIRONMENT", "production", ("development", "production")),
+            environment=environment,
             database_url=os.getenv("DATABASE_URL", "sqlite:////data/crosspilot.db"),
             secret_key=os.getenv("SECRET_KEY", ""),
             auth_mode=_get_choice("AUTH_MODE", "local", ("local", "none")),
@@ -196,7 +201,14 @@ class Settings(BaseModel):
             show_landing_page=_get_bool("SHOW_LANDING_PAGE", False),
             access_token_expire_minutes=_get_int("ACCESS_TOKEN_EXPIRE_MINUTES", 60),
             refresh_token_expire_days=_get_int("REFRESH_TOKEN_EXPIRE_DAYS", 30),
-            cookie_secure=_get_bool("COOKIE_SECURE", False),
+            # Secure-by-default: cookies are marked Secure in production (an
+            # HTTPS deployment) unless COOKIE_SECURE is explicitly set, so an
+            # operator who forgets the flag behind TLS is still safe. Local
+            # development (ENVIRONMENT=development) defaults to False because
+            # plain-HTTP browsers refuse to send Secure cookies.
+            cookie_secure=_get_bool(
+                "COOKIE_SECURE", environment == "production"
+            ),
             ai_provider=_get_choice(
                 "AI_PROVIDER", "gemini", ("gemini", "openai_compatible")
             ),

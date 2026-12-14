@@ -46,7 +46,7 @@ docker compose restart
 
 ## Login works, then immediately logs out / 401s everywhere
 
-**Cause 1:** `COOKIE_SECURE=true` while serving over plain HTTP. The browser refuses to send (or store) the cookie. Fix: either serve HTTPS (then keep `COOKIE_SECURE=true`) or revert `COOKIE_SECURE=false` while on HTTP. See [Authentication & security](/self-hosting/auth-and-security/).
+**Cause 1:** cookies marked `Secure` while serving over plain HTTP. Since issue #28, `COOKIE_SECURE` defaults to `true` when `ENVIRONMENT=production`, so a plain-HTTP production deployment hits this without setting anything. Fix: either serve HTTPS (keep the default) or set `COOKIE_SECURE=false` explicitly while on HTTP. See [Authentication & security](/self-hosting/auth-and-security/).
 
 **Cause 2 (homelab):** `AUTH_MODE=none` expects no tokens at all; if you previously logged in with `AUTH_MODE=local`, clear the old cookies/local state in the browser.
 
