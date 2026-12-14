@@ -105,7 +105,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `ADMIN_EMAIL` | *(none)* | When set, only a registration with this exact email is promoted to admin (unlocks `/api/admin` and the admin dashboard). Promotion happens at registration only, never on login. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
-| `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS behind a reverse proxy, so auth cookies are marked `Secure`. |
+| `COOKIE_SECURE` | `true` in production, `false` in development | Mark the auth cookie `Secure`. Defaults to `true` when `ENVIRONMENT=production` (HTTPS deployments); set `COOKIE_SECURE=false` explicitly only while serving over plain HTTP (local dev). An explicit value always wins over the default. |
 
 ### Rate limits & tiers
 
@@ -179,7 +179,7 @@ location / {
 }
 ```
 
-Terminate TLS with certbot or your usual setup, and set `COOKIE_SECURE=true` in `.env` once HTTPS is active.
+Terminate TLS with certbot or your usual setup. Once HTTPS is active, auth cookies are marked `Secure` automatically (`ENVIRONMENT=production` defaults `COOKIE_SECURE` to `true`); set `COOKIE_SECURE=false` in `.env` only if you deliberately serve over plain HTTP.
 
 ## Local Development
 

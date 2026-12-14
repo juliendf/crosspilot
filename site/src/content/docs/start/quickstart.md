@@ -42,7 +42,7 @@ GEMINI_API_KEY=your-gemini-api-key
 #AI_API_KEY=                                        # optional (Ollama needs none)
 ```
 
-`SECRET_KEY` must be at least 32 characters; the container refuses to start in production without it. See the [AI providers guide](/self-hosting/ai-providers/) for model choices and the [environment reference](/reference/environment/) for every variable.
+`SECRET_KEY` must be at least 32 characters; the container refuses to start in production without it. Security is on by default: with `ENVIRONMENT=production` (the default), auth cookies are marked `Secure` (`COOKIE_SECURE` defaults to `true`) and the API attaches baseline security headers, including HSTS once HTTPS is active — see [Authentication & security](/self-hosting/auth-and-security/). If you first try the stack over plain `http://localhost:8000` and login seems broken, set `COOKIE_SECURE=false` in `.env` or put TLS in front (see [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/)). See the [AI providers guide](/self-hosting/ai-providers/) for model choices and the [environment reference](/reference/environment/) for every variable.
 
 ## 3. Run it
 

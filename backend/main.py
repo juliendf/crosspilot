@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 
 # Load environment variables
 load_dotenv()
@@ -149,6 +149,71 @@ app.add_middleware(
 )
 
 
+# Baseline security headers applied to every HTTP response (see
+# site/src/content/docs/self-hosting/auth-and-security.md). The CSP ships in
+# report-only mode until the SPA/PWA (inline scripts, service worker) has been
+# validated against real browser reports.
+_CSP_REPORT_ONLY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "worker-src 'self' blob:; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+_HSTS_VALUE = "max-age=31536000; includeSubDomains"
+
+
+class SecurityHeadersMiddleware:
+    """Attach baseline security headers to every HTTP response.
+
+    Pure ASGI middleware: response messages are forwarded immediately after
+    the headers are appended, nothing is buffered, so SSE streaming is
+    unaffected. Settings are read per request (``get_settings()`` is cached)
+    so tests can flip ``ENVIRONMENT``/``COOKIE_SECURE`` between requests.
+
+    HSTS is emitted only when the deployment runs in production AND
+    ``cookie_secure`` is enabled (i.e. HTTPS is expected) — advertising
+    HSTS over plain HTTP would lock browsers into HTTPS they cannot reach.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                settings = get_settings()
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                headers.append("x-content-type-options", "nosniff")
+                headers.append("x-frame-options", "DENY")
+                headers.append(
+                    "referrer-policy", "strict-origin-when-cross-origin"
+                )
+                headers.append(
+                    "permissions-policy",
+                    "camera=(), microphone=(), geolocation=()",
+                )
+                headers.append(
+                    "content-security-policy-report-only",
+                    _CSP_REPORT_ONLY,
+                )
+                if settings.environment == "production" and settings.cookie_secure:
+                    headers.append("strict-transport-security", _HSTS_VALUE)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 class _NonSSEResponseGZipMiddleware:
     """Apply GZip compression while automatically skipping SSE (`text/event-stream`) responses."""
 
@@ -193,6 +258,11 @@ app.add_middleware(_NonSSEResponseGZipMiddleware, minimum_size=1000)
 # Reject oversized request bodies on mutating routes (413). Added last so it
 # wraps the whole stack; it never inspects or modifies responses.
 app.add_middleware(BodySizeLimitMiddleware)
+
+# Baseline security headers on every response. Registered after the body-size
+# middleware so it is the outermost wrapper: even synthesized responses (413
+# body-limit rejections, 500s) carry the headers.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.get("/")

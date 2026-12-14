@@ -31,7 +31,7 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `ADMIN_EMAIL` | *(none)* | When set, only a registration with this exact email is promoted to admin (unlocks `/api/admin` and the admin dashboard). Promotion happens at registration only, never on login. When unset, the first account created through the Setup Wizard becomes admin. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
-| `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS behind a reverse proxy, so auth cookies are marked `Secure`. |
+| `COOKIE_SECURE` | `true` in production, `false` in development | Mark the auth cookie `Secure`. Defaults to `true` when `ENVIRONMENT=production`; set `COOKIE_SECURE=false` explicitly only while serving over plain HTTP. An explicit value always wins over the default. |
 
 ## Rate limits & tiers
 
