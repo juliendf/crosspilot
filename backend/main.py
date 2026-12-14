@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -16,6 +17,102 @@ from starlette.datastructures import Headers
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+# Ceiling for request bodies on mutating routes. Well above any legitimate
+# payload (a 50k-char workout serialises to well under 128 KB of JSON) but
+# tight enough that a single request cannot push hundreds of megabytes into
+# the app. Responses are never touched, so SSE streaming is unaffected.
+MAX_REQUEST_BODY_BYTES = 256 * 1024
+_BODY_LIMIT_METHODS = frozenset({"POST", "PUT", "PATCH"})
+
+
+class _PayloadTooLarge(Exception):
+    """Internal signal raised when the streamed body exceeds the ceiling."""
+
+
+class BodySizeLimitMiddleware:
+    """Return 413 when a mutating request's body exceeds the size ceiling.
+
+    Two layers of defence:
+
+    * the ``Content-Length`` header is rejected up front, before the route
+      runs (cheap, and what a well-behaved HTTP client always triggers);
+    * while the body is streamed in, each chunk is counted so a request
+      without a ``Content-Length`` (chunked encoding) still gets cut off.
+
+    Responses are passed through untouched, so SSE and every other response
+    path are completely unaffected.
+    """
+
+    def __init__(self, app, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method") not in _BODY_LIMIT_METHODS:
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(raw=scope.get("headers", []))
+        content_length = headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > self.max_bytes:
+            await self._reject(send)
+            return
+
+        received = 0
+        response_started = False
+
+        async def guarded_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        async def guarded_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    logger.warning(
+                        "Rejecting request: streamed body exceeded %d bytes",
+                        self.max_bytes,
+                    )
+                    raise _PayloadTooLarge()
+            return message
+
+        try:
+            await self.app(scope, guarded_receive, guarded_send)
+        except _PayloadTooLarge:
+            # If the route already started responding we cannot send a clean
+            # 413; re-raise so the server surfaces the broken connection.
+            if response_started:
+                raise
+            await self._reject(send)
+
+    async def _reject(self, send) -> None:
+        payload = json.dumps(
+            {
+                "detail": {
+                    "error_code": "payload_too_large",
+                    "message": (
+                        "Request body exceeds the "
+                        f"{MAX_REQUEST_BODY_BYTES // 1024} KB limit."
+                    ),
+                }
+            }
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(payload)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
 
 
 @asynccontextmanager
@@ -92,6 +189,10 @@ class _NonSSEResponseGZipMiddleware:
 
 
 app.add_middleware(_NonSSEResponseGZipMiddleware, minimum_size=1000)
+
+# Reject oversized request bodies on mutating routes (413). Added last so it
+# wraps the whole stack; it never inspects or modifies responses.
+app.add_middleware(BodySizeLimitMiddleware)
 
 
 @app.get("/")

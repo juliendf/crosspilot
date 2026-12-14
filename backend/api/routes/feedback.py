@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.deps import get_current_admin
 from api.middleware.auth import get_current_user_id
+from api.middleware.rate_limit import feedback_limiter, enforce_window_limit
 from models.feedback import FeedbackSubmission, FeedbackRecord, FeedbackUserContext
 from models.user import UserProfile
 from services.storage_service import save_feedback, get_all_feedback, get_user_profile
@@ -21,7 +22,12 @@ async def submit_feedback(
 ):
     """
     Submit feedback. Automatically fetches user context and anonymizes it.
+
+    Raises:
+        HTTPException: 429 when the caller exceeds the hourly feedback window,
+            503 when the rate limit backend is unavailable.
     """
+    await enforce_window_limit(feedback_limiter, user_id, "feedback")
     try:
         # Fetch user profile for context
         user_data = await asyncio.to_thread(get_user_profile, user_id)

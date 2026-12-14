@@ -312,9 +312,41 @@ export const getWorkoutById = async (id: string): Promise<GeneratedWorkout> => {
     }
 };
 
+/**
+ * Fields the bounded write endpoints accept. Server-side write models use
+ * `extra="forbid"`, so any other field (id, userId, createdAt) would make the
+ * request fail with 422 — strip them before posting.
+ */
+const WORKOUT_WRITE_FIELDS = [
+    'title',
+    'markdownContent',
+    'timerConfig',
+    'coachNotes',
+    'completed',
+    'completedAt',
+    'score',
+    'rating',
+] as const;
+
+const pickWriteFields = (
+    workout: GeneratedWorkout
+): Pick<GeneratedWorkout, (typeof WORKOUT_WRITE_FIELDS)[number]> => {
+    const result = {} as Pick<GeneratedWorkout, (typeof WORKOUT_WRITE_FIELDS)[number]>;
+    for (const field of WORKOUT_WRITE_FIELDS) {
+        if (workout[field] !== undefined) {
+            // Narrowing cannot know these keys exist on GeneratedWorkout.
+            (result as Record<string, unknown>)[field] = workout[field];
+        }
+    }
+    return result;
+};
+
 export const saveWorkout = async (workout: GeneratedWorkout): Promise<string> => {
     try {
-        const response = await apiClient.post<{ id: string }>('/api/workouts/save', workout);
+        const response = await apiClient.post<{ id: string }>(
+            '/api/workouts/save',
+            pickWriteFields(workout)
+        );
         return response.data.id;
     } catch (error) {
         console.error('Error saving workout:', error);
@@ -324,7 +356,10 @@ export const saveWorkout = async (workout: GeneratedWorkout): Promise<string> =>
 
 export const shareWorkout = async (workout: GeneratedWorkout): Promise<{ shareId: string; shareUrl: string }> => {
     try {
-        const response = await apiClient.post<{ shareId: string; shareUrl: string }>('/api/workouts/share', workout);
+        const response = await apiClient.post<{ shareId: string; shareUrl: string }>(
+            '/api/workouts/share',
+            { ...pickWriteFields(workout), id: workout.id }
+        );
         return response.data;
     } catch (error) {
         console.error('Error sharing workout:', error);
