@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import re
-from typing import AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from google import genai
 from google.genai import types
@@ -32,7 +32,11 @@ try:
     from services.preset_mapping import (
         get_preset_config, get_preset_prompt_suffix,
     )
-    from services.ai_settings_service import get_active_ai_provider, get_effective_ai_config
+    from services.ai_settings_service import (
+        _provider_for_config,
+        get_effective_ai_config,
+        get_effective_ai_config_async,
+    )
     from services.providers.base import parse_json_payload
     from services.providers.openai_compatible_provider import (
         OpenAICompatibleProvider,
@@ -53,7 +57,11 @@ except Exception:
     from backend.services.preset_mapping import (
         get_preset_config, get_preset_prompt_suffix,
     )
-    from backend.services.ai_settings_service import get_active_ai_provider, get_effective_ai_config
+    from backend.services.ai_settings_service import (
+        _provider_for_config,
+        get_effective_ai_config,
+        get_effective_ai_config_async,
+    )
     from backend.services.providers.base import parse_json_payload
     from backend.services.providers.openai_compatible_provider import (
         OpenAICompatibleProvider,
@@ -163,25 +171,47 @@ else:
     logger.warning("GEMINI_API_KEY not set")
 
 
-def _get_openai_provider() -> Optional[OpenAICompatibleProvider]:
+def _get_openai_provider(effective: Optional[Any] = None) -> Optional[OpenAICompatibleProvider]:
     """Return the OpenAI-compatible provider for the active config, or None.
 
     None means "use the built-in Gemini path". Called per request so admin
     AI-settings changes apply immediately without a container restart. The
-    provider instance (and its configured timeout) comes from
-    ``get_active_ai_provider()`` so DB/env settings are honoured.
+    provider instance (and its configured timeout) is built from the resolved
+    config via ``_provider_for_config()`` so DB/env settings are honoured.
+
+    Args:
+        effective: Pre-resolved configuration (from the async cache); when
+            omitted, the config is resolved synchronously from the database.
     """
-    try:
-        config = get_effective_ai_config()
-    except Exception:
-        logger.exception("AI config resolution failed; falling back to Gemini")
+    if effective is None:
+        try:
+            effective = get_effective_ai_config()
+        except Exception:
+            logger.exception("AI config resolution failed; falling back to Gemini")
+            return None
+    if effective.provider != "openai_compatible":
         return None
-    if config.provider != "openai_compatible":
-        return None
-    provider = get_active_ai_provider()
+    provider = _provider_for_config(effective)
     if not isinstance(provider, OpenAICompatibleProvider):  # pragma: no cover
         return None
     return provider
+
+
+async def _get_openai_provider_async() -> Optional[OpenAICompatibleProvider]:
+    """Async variant of :func:`_get_openai_provider` for coroutine call sites.
+
+    Resolves the configuration through the short-lived cache
+    (:func:`get_effective_ai_config_async`) so a cache hit performs no
+    database round trip, and a miss offloads the synchronous SQLAlchemy
+    resolution to a worker thread. Admin saves invalidate the cache, so a
+    provider/API-key change applies on the very next request.
+    """
+    try:
+        effective = await get_effective_ai_config_async()
+    except Exception:
+        logger.exception("AI config resolution failed; falling back to Gemini")
+        return None
+    return await asyncio.to_thread(_get_openai_provider, effective)
 
 
 # DB-backed Gemini SDK clients (source == "database"), cached by API-key hash
@@ -199,7 +229,9 @@ def _get_db_gemini_client(api_key: str) -> genai.Client:
     return client
 
 
-def _get_gemini_runtime() -> Tuple[Optional[genai.Client], str, float]:
+def _get_gemini_runtime(
+    effective: Optional[Any] = None,
+) -> Tuple[Optional[genai.Client], str, float]:
     """Resolve the built-in Gemini path's ``(sdk_client, model, timeout)``.
 
     When the admin saved a Gemini config via the DB (SetupWizard / Admin UI),
@@ -207,11 +239,16 @@ def _get_gemini_runtime() -> Tuple[Optional[genai.Client], str, float]:
     key hash). With env-only configuration the module-level ``genai_client`` /
     ``GEMINI_MODEL`` are returned so existing tests that patch those module
     attributes keep working.
+
+    Args:
+        effective: Pre-resolved configuration (from the async cache); when
+            omitted, the config is resolved synchronously from the database.
     """
-    try:
-        effective = get_effective_ai_config()
-    except Exception:
-        return genai_client, GEMINI_MODEL, GEMINI_TIMEOUT_SECONDS
+    if effective is None:
+        try:
+            effective = get_effective_ai_config()
+        except Exception:
+            return genai_client, GEMINI_MODEL, GEMINI_TIMEOUT_SECONDS
     if (
         effective.provider == "gemini"
         and effective.source == "database"
@@ -222,6 +259,20 @@ def _get_gemini_runtime() -> Tuple[Optional[genai.Client], str, float]:
             return _get_db_gemini_client(effective.api_key), model, timeout
         return genai_client, model, timeout
     return genai_client, GEMINI_MODEL, GEMINI_TIMEOUT_SECONDS
+
+
+async def _get_gemini_runtime_async() -> Tuple[Optional[genai.Client], str, float]:
+    """Async variant of :func:`_get_gemini_runtime` for coroutine call sites.
+
+    Never runs the synchronous SQLAlchemy resolution on the event loop: the
+    config comes from the short-lived cache on hit, or from a worker thread
+    on miss (see :func:`get_effective_ai_config_async`).
+    """
+    try:
+        effective = await get_effective_ai_config_async()
+    except Exception:
+        return await asyncio.to_thread(_get_gemini_runtime, None)
+    return await asyncio.to_thread(_get_gemini_runtime, effective)
 
 # Helper to load knowledge base
 _knowledge_base_cache: Optional[str] = None
@@ -1064,7 +1115,7 @@ async def _validate_or_retry_equipment(
                 if raw_call is not None:
                     response_text = await raw_call(full_prompt + equipment_reminder)
                 else:
-                    retry_sdk_client, retry_model, retry_timeout = _get_gemini_runtime()
+                    retry_sdk_client, retry_model, retry_timeout = await _get_gemini_runtime_async()
                     response_text = await gemini_client.generate_content(
                         retry_sdk_client,
                         retry_model,
@@ -1137,7 +1188,7 @@ async def generate_custom_workout(
         previous_workouts=previous_workouts,
     )
 
-    provider = _get_openai_provider()
+    provider = await _get_openai_provider_async()
     if provider is not None:
         system_instruction = generation_config.system_instruction or ""
 
@@ -1171,7 +1222,7 @@ async def generate_custom_workout(
             logger.exception("Gemini generation error")
             raise
 
-    gemini_sdk_client, gemini_model_name, gemini_timeout = _get_gemini_runtime()
+    gemini_sdk_client, gemini_model_name, gemini_timeout = await _get_gemini_runtime_async()
     try:
         response_text = await gemini_client.generate_content(
             gemini_sdk_client,
@@ -1242,7 +1293,7 @@ async def generate_custom_workout_stream(
         previous_workouts=previous_workouts,
     )
 
-    provider = _get_openai_provider()
+    provider = await _get_openai_provider_async()
     system_instruction = generation_config.system_instruction or ""
     raw_call: Optional[Callable[[str], Awaitable[str]]] = None
     if provider is not None:
@@ -1284,7 +1335,7 @@ async def generate_custom_workout_stream(
                     "markdownContent": partial_markdown,
                 }
     else:
-        gemini_sdk_client, gemini_model_name, gemini_timeout = _get_gemini_runtime()
+        gemini_sdk_client, gemini_model_name, gemini_timeout = await _get_gemini_runtime_async()
         # Open the stream with 1 automatic retry on timeout/transient errors
         # before any partial chunks have been sent to the client.
         stream = None
@@ -1472,7 +1523,7 @@ async def chat_with_coach(
         yield {"type": "text", "content": "Use the action buttons below to apply, keep, or retry the proposed change."}
         return
 
-    provider = _get_openai_provider()
+    provider = await _get_openai_provider_async()
     if provider is not None:
         # OpenAI-compatible path: multi-turn chat streaming with optional
         # tool calling. The `_is_update_request` recovery path below (and
@@ -1540,7 +1591,7 @@ async def chat_with_coach(
         return
 
     # Built-in Gemini path: the chat object owns history + tool config.
-    chat_sdk_client, chat_model_name, chat_timeout = _get_gemini_runtime()
+    chat_sdk_client, chat_model_name, chat_timeout = await _get_gemini_runtime_async()
     chat = chat_sdk_client.chats.create(
         model=chat_model_name,
         config=chat_config,

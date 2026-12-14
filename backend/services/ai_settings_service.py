@@ -14,9 +14,11 @@ never returned by any API response; only ``hasApiKey`` and a masked preview
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -114,6 +116,7 @@ def _save_ai_settings_row(value: Dict[str, Any], updated_by: Optional[str]) -> N
         row.updated_at = datetime.now(timezone.utc)
         row.updated_by = updated_by or None
         session.commit()
+    invalidate_ai_config_cache()
 
 
 def _delete_ai_settings_row() -> None:
@@ -123,6 +126,7 @@ def _delete_ai_settings_row() -> None:
         if row is not None:
             session.delete(row)
             session.commit()
+    invalidate_ai_config_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -252,16 +256,91 @@ def _env_ai_config_for_provider(provider: str) -> AiConfig:
 
 
 # ---------------------------------------------------------------------------
+# Effective-config cache (short-lived, thread-safe)
+# ---------------------------------------------------------------------------
+
+# The async request paths resolve the configuration through
+# :func:`get_effective_ai_config_async`, which serves hits from this cache
+# without touching SQLAlchemy. The cache is invalidated immediately whenever
+# the ``ai_config`` row is saved or deleted, so admin changes apply on the
+# very next request instead of after the TTL elapses.
+AI_CONFIG_CACHE_TTL_SECONDS = 30.0
+
+_ai_config_cache_lock = threading.Lock()
+_ai_config_cache_entry: Optional[tuple[float, AiConfig]] = None
+
+
+def invalidate_ai_config_cache() -> None:
+    """Drop the cached effective AI configuration.
+
+    Called whenever the ``ai_config`` row is written or deleted (admin
+    save/reset) and from the test isolation fixtures, so a cache hit can
+    never outlive the settings that produced it.
+    """
+    global _ai_config_cache_entry
+    with _ai_config_cache_lock:
+        _ai_config_cache_entry = None
+
+
+def peek_ai_config_cache() -> Optional[AiConfig]:
+    """Return the cached config when fresh, without any database access.
+
+    Returns:
+        The cached :class:`AiConfig`, or ``None`` on miss/expiry.
+    """
+    with _ai_config_cache_lock:
+        entry = _ai_config_cache_entry
+    if entry is None:
+        return None
+    expires_at, config = entry
+    if time.monotonic() >= expires_at:
+        return None
+    return config
+
+
+def store_ai_config_cache(config: AiConfig) -> None:
+    """Store a freshly resolved config in the TTL cache."""
+    global _ai_config_cache_entry
+    with _ai_config_cache_lock:
+        _ai_config_cache_entry = (
+            time.monotonic() + AI_CONFIG_CACHE_TTL_SECONDS,
+            config,
+        )
+
+
+async def get_effective_ai_config_async() -> AiConfig:
+    """Resolve the active AI configuration without blocking the event loop.
+
+    Cache hits return immediately without touching SQLAlchemy; misses offload
+    the synchronous resolution to a worker thread and populate the cache.
+    The cached entry is dropped by :func:`invalidate_ai_config_cache` on every
+    ``save_ai_settings()`` / reset, so admin changes apply immediately.
+
+    Returns:
+        AiConfig with ``source`` set to ``"database"`` or ``"env"``.
+    """
+    cached = peek_ai_config_cache()
+    if cached is not None:
+        return cached
+    config = await asyncio.to_thread(get_effective_ai_config)
+    store_ai_config_cache(config)
+    return config
+
+
+# ---------------------------------------------------------------------------
 # Active provider cache
 # ---------------------------------------------------------------------------
 
 _active_provider_cache: Optional[tuple[tuple, Any]] = None
+_provider_cache_lock = threading.Lock()
 
 
 def reset_active_ai_provider() -> None:
-    """Drop the cached provider so the next call rebuilds from settings."""
+    """Drop the cached provider (and config cache) so the next call rebuilds."""
     global _active_provider_cache
-    _active_provider_cache = None
+    with _provider_cache_lock:
+        _active_provider_cache = None
+    invalidate_ai_config_cache()
 
 
 def _provider_cache_key(config: AiConfig) -> tuple:
@@ -281,41 +360,59 @@ def _provider_cache_key(config: AiConfig) -> tuple:
     )
 
 
+def _provider_for_config(config: AiConfig):
+    """Build (or reuse) the provider instance for an already-resolved config.
+
+    No database access: the caller supplies the resolved :class:`AiConfig`.
+    The instance cache is keyed by the config fingerprint, so rotating the
+    API key still yields a fresh provider (never a stale cached client with
+    the old key).
+
+    Args:
+        config: Fully resolved runtime AI configuration.
+
+    Returns:
+        A ``BaseAIProvider`` instance matching the configuration.
+    """
+    global _active_provider_cache
+    key = _provider_cache_key(config)
+    with _provider_cache_lock:
+        if _active_provider_cache is not None and _active_provider_cache[0] == key:
+            return _active_provider_cache[1]
+
+        if config.provider == "openai_compatible":
+            from services.providers.openai_compatible_provider import (
+                OpenAICompatibleProvider,
+            )
+
+            provider = OpenAICompatibleProvider(
+                base_url=config.base_url,
+                api_key=config.api_key,
+                model=config.model,
+                timeout_seconds=config.timeout_seconds,
+                supports_json_mode=config.supports_json_mode,
+                supports_tools=config.supports_tools,
+            )
+        else:
+            from services.providers.gemini_provider import GeminiProvider
+
+            provider = GeminiProvider(
+                api_key=config.api_key,
+                model=config.model,
+                timeout_seconds=config.timeout_seconds,
+            )
+        _active_provider_cache = (key, provider)
+        return provider
+
+
 def get_active_ai_provider():
     """Build (or reuse) the provider instance for the effective config.
 
     Returns:
         A ``BaseAIProvider`` instance matching the active configuration.
     """
-    global _active_provider_cache
     config = get_effective_ai_config()
-    key = _provider_cache_key(config)
-    if _active_provider_cache is not None and _active_provider_cache[0] == key:
-        return _active_provider_cache[1]
-
-    if config.provider == "openai_compatible":
-        from services.providers.openai_compatible_provider import (
-            OpenAICompatibleProvider,
-        )
-
-        provider = OpenAICompatibleProvider(
-            base_url=config.base_url,
-            api_key=config.api_key,
-            model=config.model,
-            timeout_seconds=config.timeout_seconds,
-            supports_json_mode=config.supports_json_mode,
-            supports_tools=config.supports_tools,
-        )
-    else:
-        from services.providers.gemini_provider import GeminiProvider
-
-        provider = GeminiProvider(
-            api_key=config.api_key,
-            model=config.model,
-            timeout_seconds=config.timeout_seconds,
-        )
-    _active_provider_cache = (key, provider)
-    return provider
+    return _provider_for_config(config)
 
 
 # ---------------------------------------------------------------------------

@@ -18,9 +18,10 @@ Design constraints:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import HTTPException, status
 from google.genai import types
@@ -46,7 +47,11 @@ from services.ai_client import (
     AITransientError,
     GeminiClient,
 )
-from services.ai_settings_service import get_active_ai_provider, get_effective_ai_config
+from services.ai_settings_service import (
+    get_active_ai_provider,
+    get_effective_ai_config,
+    peek_ai_config_cache,
+)
 from services.gemini_service import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GEMINI_MODEL,
@@ -70,7 +75,24 @@ TRAINING_PLAN_TIMEOUT_SECONDS = 30.0
 MIN_TRAINING_PLAN_PROVIDER_TIMEOUT_SECONDS = 35.0
 
 
-def _plan_gemini_runtime() -> tuple[object, str, float]:
+async def _effective_config_off_loop() -> Optional[Any]:
+    """Resolve the effective AI config without blocking the event loop.
+
+    Serves the short-lived cache on hit (no SQLAlchemy access at all) and
+    offloads the synchronous resolution to a worker thread on miss. The
+    module-level ``get_effective_ai_config`` is looked up at call time so
+    tests that patch it keep working.
+
+    Returns:
+        The resolved config, or ``None`` when resolution failed.
+    """
+    cached = peek_ai_config_cache()
+    if cached is not None:
+        return cached
+    return await asyncio.to_thread(get_effective_ai_config)
+
+
+def _plan_gemini_runtime(effective: Optional[Any] = None) -> tuple[object, str, float]:
     """Resolve ``(sdk_client, model, timeout)`` for the built-in Gemini path.
 
     DB-saved Gemini configs (SetupWizard / Admin UI) get their model, API key
@@ -78,11 +100,16 @@ def _plan_gemini_runtime() -> tuple[object, str, float]:
     configuration keeps the module-level ``genai_client`` / ``GEMINI_MODEL``
     (and the existing :data:`TRAINING_PLAN_TIMEOUT_SECONDS`) so tests that
     patch those attributes stay green.
+
+    Args:
+        effective: Pre-resolved configuration (from the async cache); when
+            omitted, the config is resolved synchronously from the database.
     """
-    try:
-        effective = get_effective_ai_config()
-    except Exception:
-        return genai_client, GEMINI_MODEL, TRAINING_PLAN_TIMEOUT_SECONDS
+    if effective is None:
+        try:
+            effective = get_effective_ai_config()
+        except Exception:
+            return genai_client, GEMINI_MODEL, TRAINING_PLAN_TIMEOUT_SECONDS
     if effective.provider == "gemini" and effective.source == "database":
         model = effective.model or GEMINI_MODEL
         timeout = max(TRAINING_PLAN_TIMEOUT_SECONDS, effective.timeout_seconds)
@@ -94,18 +121,23 @@ def _plan_gemini_runtime() -> tuple[object, str, float]:
     return genai_client, GEMINI_MODEL, TRAINING_PLAN_TIMEOUT_SECONDS
 
 
-def get_training_plan_timeout_seconds() -> float:
+def get_training_plan_timeout_seconds(config: Optional[Any] = None) -> float:
     """Return the skeleton generation timeout for the active provider.
 
     The built-in Gemini path keeps :data:`TRAINING_PLAN_TIMEOUT_SECONDS`
     (raised to the configured timeout for DB-saved Gemini configs); the
     OpenAI-compatible path uses ``max(35.0, configured timeout)`` so slow
     local models have time to output multi-week skeletons.
+
+    Args:
+        config: Pre-resolved configuration; when omitted, the config is
+            resolved synchronously from the database.
     """
-    try:
-        config = get_effective_ai_config()
-    except Exception:
-        return TRAINING_PLAN_TIMEOUT_SECONDS
+    if config is None:
+        try:
+            config = get_effective_ai_config()
+        except Exception:
+            return TRAINING_PLAN_TIMEOUT_SECONDS
     if config.provider == "openai_compatible":
         return max(
             MIN_TRAINING_PLAN_PROVIDER_TIMEOUT_SECONDS,
@@ -522,23 +554,27 @@ async def generate_training_plan_skeleton(
     try:
         provider = None
         try:
-            effective = get_effective_ai_config()
+            effective = await _effective_config_off_loop()
         except Exception:
             logger.exception("AI config resolution failed; falling back to Gemini")
             effective = None
         if effective is not None and effective.provider == "openai_compatible":
-            provider = get_active_ai_provider()
+            provider = await asyncio.to_thread(get_active_ai_provider)
 
         if provider is not None:
             response_text = await provider.generate_json(
                 prompt,
                 system_instruction=TRAINING_PLAN_SYSTEM_PREFIX,
                 temperature=0.6,
-                timeout_seconds=get_training_plan_timeout_seconds(),
+                timeout_seconds=await asyncio.to_thread(
+                    get_training_plan_timeout_seconds, effective
+                ),
                 max_output_tokens=TRAINING_PLAN_MAX_OUTPUT_TOKENS,
             )
         else:
-            gemini_sdk_client, gemini_model_name, gemini_timeout = _plan_gemini_runtime()
+            gemini_sdk_client, gemini_model_name, gemini_timeout = await asyncio.to_thread(
+                _plan_gemini_runtime, effective
+            )
             response_text = await training_plan_client.generate_content(
                 gemini_sdk_client,
                 gemini_model_name,
