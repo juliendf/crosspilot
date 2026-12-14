@@ -13,7 +13,7 @@ AI-powered Hyrox and CrossFit hybrid training, in a single Docker container. Cro
   - any **OpenAI-compatible endpoint**: OpenAI, OpenRouter, or a local **Ollama**.
 - **First-Run Setup Wizard** — the first admin account is created through the UI; no CLI bootstrap needed.
 - **Admin Dashboard** — AI provider settings, analytics and user management behind the admin role (`ADMIN_EMAIL` or the Setup Wizard bootstrap).
-- Single-user homelab mode (`AUTH_MODE=none`) that skips login entirely.
+- Single-user homelab mode (`AUTH_MODE=none`) that skips login entirely — requires the explicit `ALLOW_INSECURE_SINGLE_USER=true` opt-in and the loopback-only `docker-compose.homelab.yml`.
 - Mobile-friendly, installable PWA (React 18 + TypeScript + Vite + Tailwind CSS; FastAPI backend).
 
 ## Self-Hosting Quickstart
@@ -65,6 +65,20 @@ docker compose up -d
 
 Then open `http://localhost:8000` and complete the **First-Run Setup Wizard** to create the admin account. API docs are at `http://localhost:8000/docs`.
 
+### Optional: single-user homelab (no login, loopback only)
+
+`AUTH_MODE=none` skips login entirely and treats every request as the single admin user. It requires an explicit opt-in, and the port must stay on loopback:
+
+```bash
+# .env
+AUTH_MODE=none
+ALLOW_INSECURE_SINGLE_USER=true
+
+docker compose -f docker-compose.homelab.yml up -d
+```
+
+The container refuses to start in production with `AUTH_MODE=none` but no `ALLOW_INSECURE_SINGLE_USER=true`, and `docker-compose.homelab.yml` binds the published port to `127.0.0.1`. Never expose that profile to the internet — see [Authentication & security](https://crosspilot.dev/self-hosting/auth-and-security/).
+
 ### Optional: PostgreSQL instead of SQLite
 
 The default `DATABASE_URL` uses a SQLite file persisted to `./data/`. To use PostgreSQL:
@@ -98,6 +112,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | Variable | Default | Description |
 |---|---|---|
 | `AUTH_MODE` | `local` | `local` = email/password accounts with JWT + refresh cookie. `none` = no login at all (single-user homelab; do not expose to the internet). |
+| `ALLOW_INSECURE_SINGLE_USER` | `false` | Explicit opt-in required for `AUTH_MODE=none`: startup is refused in production without it (`AUTH_MODE=none` authenticates every request as a single admin user without credentials). Pair it with the loopback-only `docker-compose.homelab.yml`. |
 | `ALLOW_REGISTRATION` | `true` | Allow new sign-ups. |
 | `REQUIRE_INVITE_CODE` | `false` | Require an invite code at registration. |
 | `INVITE_CODE` | *(none)* | The invite code checked when `REQUIRE_INVITE_CODE=true`. Legacy `BETA_CODE` is still accepted as a fallback. |

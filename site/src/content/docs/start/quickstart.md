@@ -58,6 +58,20 @@ The image runs as a non-root user (UID/GID 1000). On Linux, if the container can
 sudo chown -R 1000:1000 ./data
 ```
 
+## Optional: run without login (single-user homelab)
+
+`AUTH_MODE=none` skips login entirely and treats every request as the single admin user. It needs an explicit opt-in, and the port must stay on loopback:
+
+```bash
+# .env
+AUTH_MODE=none
+ALLOW_INSECURE_SINGLE_USER=true
+
+docker compose -f docker-compose.homelab.yml up -d
+```
+
+The container refuses to start in production with `AUTH_MODE=none` but no `ALLOW_INSECURE_SINGLE_USER=true`, and `docker-compose.homelab.yml` binds the port to `127.0.0.1` so the unauthenticated API is only reachable from this machine. Never expose that profile to the internet — use the normal `AUTH_MODE=local` setup for anything reachable beyond localhost. See [Authentication & security](/self-hosting/auth-and-security/).
+
 ## Optional: PostgreSQL instead of SQLite
 
 The default `DATABASE_URL` uses a SQLite file persisted to `./data/`. To use PostgreSQL:

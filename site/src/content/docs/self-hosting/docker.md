@@ -50,6 +50,22 @@ Symptom of the wrong owner: the container starts but fails on database writes, o
 - Inside the container, uvicorn listens on `${PORT:-8000}` (the `Dockerfile` CMD), so `PORT=8000` in practice.
 - The host port is `CROSSPILOT_PORT` (default `8000`), mapped to container port 8000. Change it in `.env` if 8000 is taken: `CROSSPILOT_PORT=8001`.
 
+## Single-user homelab mode (loopback only)
+
+`AUTH_MODE=none` removes login entirely: every request is authenticated as the single admin user. It therefore requires an explicit opt-in — the container **refuses to start in production** unless `ALLOW_INSECURE_SINGLE_USER=true` is also set — and the published port must stay on loopback.
+
+`docker-compose.homelab.yml` is a ready-made loopback-only profile (same service as `docker-compose.yml`, but bound to `127.0.0.1`):
+
+```bash
+# .env
+# AUTH_MODE=none
+# ALLOW_INSECURE_SINGLE_USER=true
+
+docker compose -f docker-compose.homelab.yml up -d
+```
+
+The unauthenticated API is then reachable only from the Docker host (`http://127.0.0.1:8000`). Do not re-bind it to `0.0.0.0`, publish it through a router port-forward, or put it on a shared network — use `AUTH_MODE=local` with real accounts for anything beyond this machine. Startup logs a prominent warning in this mode, and `GET /api/config` reports `"insecureSingleUser": true`.
+
 ## PostgreSQL (optional)
 
 SQLite is fine for a single user or a household. For multi-user or hosted use, add the PostgreSQL override:

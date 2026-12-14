@@ -172,6 +172,8 @@ export interface TokenRefreshResponse {
 export interface PublicConfig {
     authMode: 'local' | 'none';
     allowRegistration: boolean;
+    /** True when AUTH_MODE=none: every request is the single admin user. */
+    insecureSingleUser: boolean;
     requireInviteCode: boolean;
     enableRateLimits: boolean;
     showLandingPage: boolean;

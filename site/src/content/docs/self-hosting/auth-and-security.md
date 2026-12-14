@@ -10,6 +10,24 @@ description: AUTH_MODE=local vs AUTH_MODE=none, SECRET_KEY, COOKIE_SECURE, invit
 | `local` (default) | Default; required for anything reachable beyond your LAN | Email/password accounts. Login issues a short-lived JWT access token plus an opaque refresh token in an HttpOnly cookie. Passwords are hashed with Argon2id. |
 | `none` | Single-user homelab on a LAN you trust | No login at all: every request is authenticated as the single default user. **Never expose an `AUTH_MODE=none` instance to the internet.** |
 
+### The `AUTH_MODE=none` opt-in
+
+Because `AUTH_MODE=none` turns the deployment into an unauthenticated admin API, it needs a second, explicit acknowledgement:
+
+```bash
+AUTH_MODE=none
+ALLOW_INSECURE_SINGLE_USER=true
+```
+
+Without `ALLOW_INSECURE_SINGLE_USER=true`, the container **refuses to start in production**:
+
+```text
+Invalid configuration: AUTH_MODE=none requires ALLOW_INSECURE_SINGLE_USER=true
+in production (or switch to AUTH_MODE=local).
+```
+
+`ENVIRONMENT=development` only logs a warning instead, so local runs keep working. When the mode is active (opt-in present), startup logs a prominent warning and `GET /api/config` returns `"authMode": "none"` with `"insecureSingleUser": true`. The exposure itself cannot be detected from inside the container, so the operator has to acknowledge it — pair it with the loopback-only `docker-compose.homelab.yml` (see [Docker](/self-hosting/docker/#single-user-homelab-mode-loopback-only)).
+
 With `AUTH_MODE=local`, `SECRET_KEY` is required in production (`ENVIRONMENT=production`, the default) and must be at least 32 characters, or the container refuses to start. Generate one with:
 
 ```bash

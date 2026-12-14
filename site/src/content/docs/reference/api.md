@@ -12,7 +12,7 @@ Base URL: the container itself (default `http://localhost:8000`). All JSON route
 | GET | `/readyz` | none | Readiness check: verifies the database. `200 {"status":"ready","checks":{"api":"healthy","database":"healthy"}}`, or `503 {"status":"not_ready","checks":{"api":"healthy","database":"unhealthy"}}` when the database is unreachable. Used by the container healthcheck. |
 | GET | `/healthz` | none | Liveness check: `200 {"status":"healthy","commit_sha":"<commit or unknown>"}`. |
 | GET | `/health` | none | Legacy alias of `/healthz`, same payload. |
-| GET | `/api/config` | none | Public non-secret runtime flags: `authMode`, `allowRegistration`, `aiProvider`, `needsSetup`, … |
+| GET | `/api/config` | none | Public non-secret runtime flags: `authMode`, `allowRegistration`, `insecureSingleUser`, `aiProvider`, `needsSetup`, … `insecureSingleUser` is `true` when `AUTH_MODE=none` (unauthenticated single-user mode) is active. |
 
 ## Auth
 

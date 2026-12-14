@@ -28,6 +28,7 @@ class PublicConfigResponse(BaseModel):
 
     authMode: Literal["local", "none"]
     allowRegistration: bool
+    insecureSingleUser: bool
     requireInviteCode: bool
     enableRateLimits: bool
     showLandingPage: bool
@@ -67,6 +68,10 @@ async def get_public_config() -> PublicConfigResponse:
     return PublicConfigResponse(
         authMode=settings.auth_mode,
         allowRegistration=settings.allow_registration,
+        # True whenever the deployment authenticates every request as the
+        # single unauthenticated admin user (AUTH_MODE=none), whether the
+        # operator set ALLOW_INSECURE_SINGLE_USER=true or runs in development.
+        insecureSingleUser=settings.auth_mode == "none",
         requireInviteCode=settings.require_invite_code,
         enableRateLimits=settings.enable_rate_limits,
         showLandingPage=settings.show_landing_page,

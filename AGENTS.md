@@ -45,7 +45,7 @@ backend/
 
 - AI providers: `AI_PROVIDER=gemini` (default, model `gemini-3.5-flash-lite`, override with `GEMINI_MODEL`) or `AI_PROVIDER=openai_compatible` (`AI_BASE_URL`, `AI_MODEL`, optional `AI_API_KEY`) for Ollama, OpenRouter or OpenAI. Streaming is used for chat; Coach H calls the `update_workout` tool to modify workouts mid-conversation when the endpoint supports tools (`AI_SUPPORTS_TOOLS=auto|true|false`).
 - Database: SQLAlchemy via `DATABASE_URL` — default `sqlite:////data/crosspilot.db` (persisted to `./data/` in Docker), optional `postgresql+psycopg://...` via `docker-compose.postgres.yml`. Schema migrations live in `backend/alembic/`.
-- Auth: local email/password (`/api/auth/*`). Argon2id password hashing, short-lived HS256 JWT access token, opaque refresh token in an HttpOnly cookie marked `Secure` whenever `cookie_secure` is on (`COOKIE_SECURE` defaults to `true` in production, `false` in development). Baseline security headers (nosniff, DENY framing, referrer policy, permissions policy, report-only CSP, HSTS in production with secure cookies) are attached by a middleware in `main.py`. `get_current_user_id` guards protected routes; in `AUTH_MODE=none` every request is authenticated as the single default user (homelab mode — never expose publicly). Admin promotion happens at **registration only**: when `ADMIN_EMAIL` is set, only a registration whose email matches it exactly is promoted to admin (the first registrant stays a regular user); when `ADMIN_EMAIL` is unset, the first account created through the Setup Wizard becomes admin, guarded by a transactional bootstrap marker so concurrent registrations yield at most one admin.
+- Auth: local email/password (`/api/auth/*`). Argon2id password hashing, short-lived HS256 JWT access token, opaque refresh token in an HttpOnly cookie marked `Secure` whenever `cookie_secure` is on (`COOKIE_SECURE` defaults to `true` in production, `false` in development). Baseline security headers (nosniff, DENY framing, referrer policy, permissions policy, report-only CSP, HSTS in production with secure cookies) are attached by a middleware in `main.py`. `get_current_user_id` guards protected routes; in `AUTH_MODE=none` every request is authenticated as the single default user (homelab mode — never expose publicly; requires `ALLOW_INSECURE_SINGLE_USER=true`, refused at startup in production without it, loopback-only `docker-compose.homelab.yml` provided). Admin promotion happens at **registration only**: when `ADMIN_EMAIL` is set, only a registration whose email matches it exactly is promoted to admin (the first registrant stays a regular user); when `ADMIN_EMAIL` is unset, the first account created through the Setup Wizard becomes admin, guarded by a transactional bootstrap marker so concurrent registrations yield at most one admin.
 - Rate limits by tier: free (7/week), premium (30/week), elite (unlimited). Disabled by default for self-hosting (`ENABLE_RATE_LIMITS=false`); atomic upsert counters in the `rate_limits` table.
 
 ### Frontend (React 18 + TypeScript + Vite)
@@ -73,7 +73,7 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 | GET | `/readyz` | Unauthenticated readiness: database check, 200 `{"status":"ready","checks":{...}}` / 503 `{"status":"not_ready",...}` |
 | GET | `/healthz` | Unauthenticated liveness: `{"status":"healthy","commit_sha":...}` |
 | GET | `/health` | Legacy alias of `/healthz` |
-| GET | `/api/config` | Public non-secret runtime flags (`authMode`, `allowRegistration`, `aiProvider`, `needsSetup`, ...) |
+| GET | `/api/config` | Public non-secret runtime flags (`authMode`, `allowRegistration`, `insecureSingleUser`, `aiProvider`, `needsSetup`, ...) |
 | POST | `/api/auth/register` | Create an account (invite code when `REQUIRE_INVITE_CODE=true`) |
 | POST | `/api/auth/login` | Email/password login (Argon2id) -> JWT + refresh cookie |
 | POST | `/api/auth/refresh` | Rotate the refresh cookie, issue a new access token |
@@ -243,7 +243,7 @@ async def generate_custom_workout(user_input: str, ...) -> GeneratedWorkout:
 - Keep files under ~500 lines; split when approaching that limit.
 - Update `README.md` or `docs/` when adding commands, env vars, or APIs.
 - Never commit secrets (`.env`, API keys, database files). New env vars go in `.env.example`, `backend/config.py` and the README table.
-- Coordinate `Makefile`, `docker-compose.yml`, `docker-compose.dev.yml` and `docker-compose.postgres.yml` - when one changes, verify the others.
+- Coordinate `Makefile`, `docker-compose.yml`, `docker-compose.dev.yml`, `docker-compose.postgres.yml` and `docker-compose.homelab.yml` - when one changes, verify the others.
 
 ## Testing
 
@@ -259,7 +259,7 @@ Every new backend module needs at least: one success test, one edge case, one fa
 
 ## Deployment
 
-- **Self-hosting**: root `Dockerfile` builds one image running FastAPI and serving the built frontend. `docker-compose.yml` runs it with a `./data` volume (SQLite); `docker-compose.postgres.yml` adds PostgreSQL. Published as `ghcr.io/juliendf/crosspilot` via `.github/workflows/docker-publish.yml`.
+- **Self-hosting**: root `Dockerfile` builds one image running FastAPI and serving the built frontend. `docker-compose.yml` runs it with a `./data` volume (SQLite); `docker-compose.postgres.yml` adds PostgreSQL; `docker-compose.homelab.yml` is the standalone loopback-only variant for `AUTH_MODE=none` (binds `127.0.0.1`). Published as `ghcr.io/juliendf/crosspilot` via `.github/workflows/docker-publish.yml`.
 - `.dockerignore` and `backend/.dockerignore` MUST exclude `.env`, `serviceAccountKey.json` and local database files.
 
 ## Collaboration
