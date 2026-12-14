@@ -528,6 +528,10 @@ async def share_workout(
 ):
     """Create a shareable link for a workout owned by the caller.
 
+    The returned ``shareUrl`` is absolute when ``PUBLIC_BASE_URL`` is
+    configured, otherwise relative (``/shared/{share_id}``) so the frontend
+    can resolve it against ``window.location.origin``.
+
     Raises:
         HTTPException: 429 when the caller exceeds the hourly share window,
             503 when the rate limit backend is unavailable.
@@ -551,7 +555,10 @@ async def share_workout(
             user_id,
             workout.model_dump(exclude={"id"}),
         )
-        share_url = f"https://crosspilot.app/shared/{share_id}"
+        share_url = f"/shared/{share_id}"
+        base_url = get_settings().public_base_url
+        if base_url:
+            share_url = f"{base_url}/shared/{share_id}"
         return {"shareId": share_id, "shareUrl": share_url}
     except HTTPException:
         raise

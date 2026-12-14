@@ -318,8 +318,11 @@ function CustomWorkout() {
         setIsSharing(true);
         try {
             const result = await shareWorkout(workout.data);
-            setShareUrl(result.shareUrl);
-            await navigator.clipboard.writeText(result.shareUrl);
+            // PUBLIC_BASE_URL may make the backend return an absolute URL; a
+            // relative /shared/{id} is resolved against the running instance.
+            const url = new URL(result.shareUrl, window.location.origin).toString();
+            setShareUrl(url);
+            await navigator.clipboard.writeText(url);
         } catch (err) {
             console.error('Share failed:', err);
         } finally {
