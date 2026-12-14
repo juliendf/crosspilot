@@ -9,8 +9,8 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | Metric | Value |
 |--------|-------|
 | Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
-| Test files | 32 |
-| Total tests | 910 |
+| Test files | 33 |
+| Total tests | 999 |
 | Runtime | ~9s |
 | Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
 | Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |
@@ -22,6 +22,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | `test_admin.py` | 11 | Admin user management routes: list, update (tier/role), delete |
 | `test_admin_service.py` | 19 | `admin_service.py`: list_users, update_user, delete_user |
 | `test_ai_client.py` | 11 | `ai_client.py` abstraction layer and provider selection |
+| `test_ai_error_exposure.py` | 21 | `ai_errors.py` client-safe error mapping: no upstream text in HTTP or SSE bodies, correlation ids logged server-side |
 | `test_ai_providers.py` | 42 | Gemini + OpenAI-compatible providers: content generation, streaming, JSON mode / tools fallbacks |
 | `test_ai_settings.py` | 81 | `ai_settings_service.py` + admin AI-settings routes: encryption at rest, env override precedence, connection test, model listing |
 | `test_analytics_service.py` | 20 | `analytics_service.py`: generation events, regeneration analytics |
@@ -465,6 +466,7 @@ backend/
     test_admin.py         # Admin user management route tests (11)
     test_admin_service.py # Admin service unit tests (19)
     test_ai_client.py     # AI client abstraction layer tests (11)
+    test_ai_error_exposure.py # Client-safe AI error mapping tests (21)
     test_ai_providers.py  # Gemini + OpenAI-compatible provider tests (42)
     test_ai_settings.py   # Admin-managed AI settings tests (81)
     test_analytics_service.py # Analytics service tests (20)

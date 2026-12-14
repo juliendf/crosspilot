@@ -39,14 +39,8 @@ from models.training_plan import (
     TrainingPlanWeek,
     TrainingSessionBrief,
 )
-from services.ai_client import (
-    AIClientError,
-    AIInvalidResponseError,
-    AINonTransientError,
-    AITimeoutError,
-    AITransientError,
-    GeminiClient,
-)
+from services.ai_client import AIClientError, AIInvalidResponseError, GeminiClient
+from services.ai_errors import ai_http_exception
 from services.ai_settings_service import (
     get_active_ai_provider,
     get_effective_ai_config,
@@ -582,78 +576,27 @@ async def generate_training_plan_skeleton(
                 config=config,
                 timeout_seconds=gemini_timeout,
             )
-    except AIInvalidResponseError as exc:
-        logger.exception("Skeleton generation returned an empty provider response")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_invalid_response",
-                "message": "AI returned an unusable training plan. Please try again.",
-            },
-        ) from exc
-    except AITimeoutError as exc:
-        logger.exception("Skeleton generation timed out")
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail={
-                "error_code": "ai_timeout",
-                "message": "AI took too long to build the plan. Please try again.",
-            },
-        ) from exc
-    except AITransientError as exc:
-        logger.exception("Skeleton generation hit a transient provider failure")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error_code": "ai_unavailable",
-                "message": "AI is temporarily unavailable. Please try again in a moment.",
-            },
-        ) from exc
-    except AINonTransientError as exc:
+    except AIClientError as exc:
         # Never surface raw upstream SDK text: it can echo prompt content,
         # provider internals or API-key hints back to the client.
-        logger.exception("Skeleton generation hit a non-transient provider failure")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_error",
-                "message": "AI provider error. Please try again.",
-            },
-        ) from exc
-    except AIClientError as exc:  # pragma: no cover - defensive base-class guard
-        logger.exception("Skeleton generation failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_error",
-                "message": "AI provider error. Please try again.",
-            },
-        ) from exc
+        raise ai_http_exception("training_plan.generate", exc) from exc
 
     try:
         payload = parse_json_payload(response_text)
-    except (TypeError, ValueError) as exc:
-        logger.exception("Skeleton generation returned malformed JSON")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_invalid_response",
-                "message": "AI returned a malformed training plan. Please try again.",
-            },
-        ) from exc
-
-    try:
         return parse_training_plan_skeleton(
             payload,
             weeks_total=weeks_total,
             training_days_per_week=training_days_per_week,
         )
-    except AIInvalidResponseError as exc:
-        logger.exception("Skeleton generation returned an invalid plan structure")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_invalid_response",
-                "message": "AI returned an incomplete training plan. Please try again.",
-            },
+    except AIClientError as exc:
+        # Same client-safe mapping as provider failures: fixed message,
+        # stable error_code, correlation id in the logs only.
+        raise ai_http_exception("training_plan.generate", exc) from exc
+    except (TypeError, ValueError) as exc:
+        raise ai_http_exception(
+            "training_plan.generate",
+            AIInvalidResponseError(
+                "Provider returned an unparseable plan payload.",
+                original_error=exc,
+            ),
         ) from exc

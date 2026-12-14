@@ -34,6 +34,7 @@ backend/
 │   ├── admin_service.py           # Admin dashboard data + analytics
 │   ├── analytics_service.py       # Usage analytics
 │   ├── fallback_workout_service.py # Fallback when AI is unavailable
+│   ├── ai_errors.py               # Client-safe AI error mapping + correlation ids
 │   └── workout_validator.py       # Workout validation logic
 ├── db/
 │   ├── session.py                 # SQLAlchemy engine + session factory (DATABASE_URL)
@@ -47,6 +48,7 @@ backend/
 - Database: SQLAlchemy via `DATABASE_URL` — default `sqlite:////data/crosspilot.db` (persisted to `./data/` in Docker), optional `postgresql+psycopg://...` via `docker-compose.postgres.yml`. Schema migrations live in `backend/alembic/`.
 - Auth: local email/password (`/api/auth/*`). Argon2id password hashing, short-lived HS256 JWT access token, opaque refresh token in an HttpOnly cookie marked `Secure` whenever `cookie_secure` is on (`COOKIE_SECURE` defaults to `true` in production, `false` in development). Baseline security headers (nosniff, DENY framing, referrer policy, permissions policy, report-only CSP, HSTS in production with secure cookies) are attached by a middleware in `main.py`. `get_current_user_id` guards protected routes; in `AUTH_MODE=none` every request is authenticated as the single default user (homelab mode — never expose publicly; requires `ALLOW_INSECURE_SINGLE_USER=true`, refused at startup in production without it, loopback-only `docker-compose.homelab.yml` provided). Admin promotion happens at **registration only**: when `ADMIN_EMAIL` is set, only a registration whose email matches it exactly is promoted to admin (the first registrant stays a regular user); when `ADMIN_EMAIL` is unset, the first account created through the Setup Wizard becomes admin, guarded by a transactional bootstrap marker so concurrent registrations yield at most one admin.
 - Rate limits by tier: free (7/week), premium (30/week), elite (unlimited). Disabled by default for self-hosting (`ENABLE_RATE_LIMITS=false`); atomic upsert counters in the `rate_limits` table.
+- AI error handling: every AI failure must be mapped through `services/ai_errors.py` to a fixed generic message plus a stable `error_code` (`ai_timeout`, `ai_unavailable`, `ai_invalid_response`, `ai_error`, `internal_error`) with a correlation id logged server-side. Raw provider error text, upstream bodies and prompt fragments must never reach HTTP or SSE clients.
 
 ### Frontend (React 18 + TypeScript + Vite)
 
@@ -165,7 +167,7 @@ source venv/bin/activate                                                  # alwa
 cd backend && pip install -r requirements.txt -r requirements-dev.txt     # sync runtime + test deps
 cd backend && uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
-# Tests (958 tests, 90% coverage floor enforced in CI, ~16s)
+# Tests (999 tests, 90% coverage floor enforced in CI, ~24s)
 make test                                         # full suite
 make test-v                                       # verbose
 make test-cov                                     # with coverage + HTML report

@@ -197,7 +197,10 @@ class TestGenerateWorkout:
         assert response.status_code == 502
         detail = response.json()["detail"]
         assert detail["error_code"] == "ai_invalid_response"
-        assert "invalid output" in detail["message"]
+        # Raw provider text must never be echoed back to the client.
+        assert "invalid output" not in detail["message"]
+        assert detail["message"] == "AI returned an unusable response. Please try again."
+        assert detail["reference"]
 
 
 class TestSaveWorkout:
