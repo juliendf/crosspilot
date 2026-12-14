@@ -1,6 +1,6 @@
 # CrossPilot - Product Requirements
 
-> **Superseded**: This document describes the legacy Firebase/Cloud Run architecture and is kept for historical reference only. See the published documentation in `site/src/content/docs/` and `AGENTS.md` for the current self-hosted architecture.
+> **Superseded**: This document describes the legacy Firebase/Cloud Run architecture and is kept for historical reference only. Product-level UI details here (such as the 8 preset options and Structure Type selector) are also superseded — see `frontend/src/components/CustomWorkout.tsx`, `backend/services/preset_mapping.py`, `site/src/content/docs/`, and `AGENTS.md` for the current self-hosted application.
 
 ## Project Overview
 
