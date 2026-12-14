@@ -84,16 +84,16 @@ const AdminAiSettings: React.FC<AdminAiSettingsProps> = ({ embedded = false, onA
         setSettings(s);
         setProvider(s.provider);
         setBaseUrl(s.baseUrl);
-        // On a fresh install (env defaults with no API key yet), keep Model
-        // empty so the field displays its placeholder instead of prefilling text.
-        const isFreshDefault = s.source === 'env' && !s.hasApiKey;
+        // On a fresh install (env defaults with no DB config yet), keep Model
+        // empty initially so it is only populated by Fetch models or user input.
+        const isFreshDefault = s.source === 'env' && (embedded || !s.hasApiKey);
         setModel(isFreshDefault ? '' : s.model);
         setTimeoutSeconds(s.timeoutSeconds);
         setSupportsJsonMode(s.supportsJsonMode);
         setSupportsTools(s.supportsTools);
         setApiKey('');
         setClearApiKey(false);
-    }, []);
+    }, [embedded]);
 
     const fetchModels = useCallback(async (payload: AiSettingsUpdatePayload, silent: boolean) => {
         setLoadingModels(true);
@@ -468,7 +468,6 @@ const AiSettingsForm: React.FC<FormProps> = (props) => {
                         value={model}
                         onChange={(e) => onModelChange(e.target.value)}
                         disabled={!editable}
-                        placeholder={provider === 'gemini' ? 'gemini-3.5-flash-lite' : 'llama3.1 or gpt-4o-mini'}
                         className={inputClass}
                     />
                 )}
