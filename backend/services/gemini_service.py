@@ -42,6 +42,7 @@ try:
         OpenAICompatibleProvider,
     )
     from services.providers.base import ChatTurn, ToolDefinition
+    from services.ai_errors import log_internal_failure, new_correlation_id
 except Exception:
     from backend.services.ai_client import (
         AIInvalidResponseError,
@@ -67,6 +68,7 @@ except Exception:
         OpenAICompatibleProvider,
     )
     from backend.services.providers.base import ChatTurn, ToolDefinition
+    from backend.services.ai_errors import log_internal_failure, new_correlation_id
 
 from dotenv import load_dotenv
 
@@ -661,6 +663,21 @@ def _apply_message_modifiers(message: str, *, duration: int, intensity: int, pre
     return adjusted_duration, adjusted_intensity, adjusted_preset
 
 
+def _log_chat_failure(exc: Exception, *, user_id: Optional[str] = None) -> None:
+    """Log a chat provider failure with a fresh correlation id.
+
+    The client only ever sees the fixed fallback sentence from
+    :func:`_chat_fallback_text`; the raw provider detail and the correlation id
+    stay in the server logs (see :mod:`services.ai_errors`).
+    """
+    log_internal_failure(
+        "chat.message",
+        exc,
+        correlation_id=new_correlation_id(),
+        user_id=user_id,
+    )
+
+
 def _chat_fallback_text(update_request: bool, *, partial_response: bool = False, unchanged: bool = False) -> str:
     if unchanged:
         return (
@@ -736,8 +753,8 @@ async def _handle_update_tool_call(
         new_workout = await generate_custom_workout(**gen_kwargs)
         yield {"type": "workout_update", "data": new_workout.model_dump()}
         yield {"type": "text", "content": f"I've updated the workout: {instruction}. Let's get after it!"}
-    except Exception:
-        logger.exception("Live workout update failed")
+    except Exception as exc:
+        _log_chat_failure(exc, user_id=user_id)
         async for event in _attempt_safe_update_fallback(message, context, user_profile):
             yield event
 
@@ -1562,8 +1579,8 @@ async def chat_with_coach(
                 text_emitted = True
                 full_response += event.text or ""
                 yield {"type": "text", "content": event.text or ""}
-        except Exception:
-            logger.exception("AI chat stream interrupted")
+        except Exception as exc:
+            _log_chat_failure(exc, user_id=user_id)
             async for event in _yield_chat_recovery_events(
                 update_request=update_request,
                 message=message,
@@ -1582,8 +1599,8 @@ async def chat_with_coach(
                 try:
                     proposal_event = await _build_update_proposal(message, context, user_profile)
                     yield proposal_event
-                except Exception:
-                    logger.exception("Unable to build workout update proposal")
+                except Exception as exc:
+                    _log_chat_failure(exc, user_id=user_id)
                     async for event in _attempt_safe_update_fallback(message, context, user_profile):
                         yield event
         if not text_emitted:
@@ -1591,14 +1608,13 @@ async def chat_with_coach(
         return
 
     # Built-in Gemini path: the chat object owns history + tool config.
-    chat_sdk_client, chat_model_name, chat_timeout = await _get_gemini_runtime_async()
-    chat = chat_sdk_client.chats.create(
-        model=chat_model_name,
-        config=chat_config,
-        history=gemini_history,
-    )
-
     try:
+        chat_sdk_client, chat_model_name, chat_timeout = await _get_gemini_runtime_async()
+        chat = chat_sdk_client.chats.create(
+            model=chat_model_name,
+            config=chat_config,
+            history=gemini_history,
+        )
         response = await asyncio.wait_for(
             asyncio.to_thread(chat.send_message_stream, workout_context + message),
             timeout=chat_timeout,
@@ -1613,8 +1629,8 @@ async def chat_with_coach(
         ):
             yield event
         return
-    except Exception:
-        logger.exception("Gemini chat failed before streaming started")
+    except Exception as exc:
+        _log_chat_failure(exc, user_id=user_id)
         async for event in _yield_chat_recovery_events(
             update_request=update_request,
             message=message,
@@ -1640,8 +1656,8 @@ async def chat_with_coach(
                             instruction = None
                             try:
                                 instruction = fn.args["modification_instruction"]
-                            except Exception:
-                                logger.exception("Chat tool call missing modification_instruction")
+                            except Exception as exc:
+                                _log_chat_failure(exc, user_id=user_id)
 
                             if not instruction:
                                 async for event in _attempt_safe_update_fallback(message, context, user_profile):
@@ -1664,8 +1680,8 @@ async def chat_with_coach(
                                 yield {"type": "workout_update", "data": new_workout.model_dump()}
                                 yield {"type": "text", "content": f"I've updated the workout: {instruction}. Let's get after it!"}
                                 tool_called = True
-                            except Exception:
-                                logger.exception("Live workout update failed")
+                            except Exception as exc:
+                                _log_chat_failure(exc, user_id=user_id)
                                 async for event in _attempt_safe_update_fallback(message, context, user_profile):
                                     yield event
                             return
@@ -1685,8 +1701,8 @@ async def chat_with_coach(
         ):
             yield event
         return
-    except Exception:
-        logger.exception("Gemini chat stream interrupted")
+    except Exception as exc:
+        _log_chat_failure(exc, user_id=user_id)
         async for event in _yield_chat_recovery_events(
             update_request=update_request,
             message=message,
@@ -1714,8 +1730,8 @@ async def chat_with_coach(
             try:
                 proposal_event = await _build_update_proposal(message, context, user_profile)
                 yield proposal_event
-            except Exception:
-                logger.exception("Unable to build workout update proposal")
+            except Exception as exc:
+                _log_chat_failure(exc, user_id=user_id)
                 async for event in _attempt_safe_update_fallback(message, context, user_profile):
                     yield event
     if not text_emitted:

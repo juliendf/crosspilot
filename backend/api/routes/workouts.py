@@ -19,11 +19,12 @@ from models.workout import (
     SaveWorkoutRequest,
     ShareWorkoutRequest,
 )
-from services.ai_client import (
-    AIInvalidResponseError,
-    AINonTransientError,
-    AITimeoutError,
-    AITransientError,
+from services.ai_client import AIClientError
+from services.ai_errors import (
+    ai_http_exception,
+    ai_sse_error_event,
+    internal_error_exception,
+    internal_sse_error_event,
 )
 from services import storage_service
 from services import analytics_service
@@ -158,8 +159,15 @@ async def _run_generation(
     number_of_athletes: Optional[int],
     user_profile: dict,
     previous_workouts: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
+    operation: str = "workouts.generate",
 ) -> GeneratedWorkout:
-    """Call Gemini and translate AI errors into HTTP exceptions."""
+    """Call Gemini and translate AI errors into HTTP exceptions.
+
+    Provider failures are mapped to fixed generic messages with a correlation
+    id (see :mod:`services.ai_errors`); raw upstream text never reaches the
+    client.
+    """
     try:
         logger.info("Starting workout generation")
         workout = await generate_custom_workout(
@@ -176,31 +184,16 @@ async def _run_generation(
         )
         logger.info("Workout generated successfully")
         return workout
-    except AITimeoutError as e:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail={"error_code": "ai_timeout", "message": "AI took too long to respond. Please try again."},
-        ) from e
-    except AITransientError as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"error_code": "ai_unavailable", "message": "AI is temporarily unavailable. Please try again in a moment."},
-        ) from e
-    except AIInvalidResponseError as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={"error_code": "ai_invalid_response", "message": str(e)},
-        ) from e
-    except AINonTransientError as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={"error_code": "ai_error", "message": str(e)},
+    except HTTPException:
+        # Never re-wrap an already-translated error (quota, ownership, ...).
+        raise
+    except AIClientError as e:
+        raise ai_http_exception(
+            operation, e, user_id=user_id
         ) from e
     except Exception as e:
-        logger.exception("Unexpected error in workout generation")
-        raise HTTPException(
-            status_code=500,
-            detail={"error_code": "internal_error", "message": "Unexpected error. Please report this."},
+        raise internal_error_exception(
+            operation, e, user_id=user_id
         ) from e
 
 
@@ -245,6 +238,7 @@ async def generate_workout(
         base_workout=request.baseWorkout,
         number_of_athletes=request.numberOfAthletes,
         user_profile=user_profile,
+        user_id=user_id,
     )
 
     # Defer non-critical post-response writes so the workout returns immediately.
@@ -328,17 +322,10 @@ async def generate_workout_stream(
                     )
                     background_tasks.add_task(_increment_workout_count_safe, user_id)
                 yield f"data: {json.dumps(event)}\n\n"
-        except AITimeoutError:
-            yield f"data: {json.dumps({'type': 'error', 'error_code': 'ai_timeout', 'message': 'AI took too long to respond. Please try again.'})}\n\n"
-        except AITransientError:
-            yield f"data: {json.dumps({'type': 'error', 'error_code': 'ai_unavailable', 'message': 'AI is temporarily unavailable. Please try again in a moment.'})}\n\n"
-        except AIInvalidResponseError as e:
-            yield f"data: {json.dumps({'type': 'error', 'error_code': 'ai_invalid_response', 'message': str(e)})}\n\n"
-        except AINonTransientError as e:
-            yield f"data: {json.dumps({'type': 'error', 'error_code': 'ai_error', 'message': str(e)})}\n\n"
-        except Exception:
-            logger.exception("Unexpected error in streamed workout generation")
-            yield f"data: {json.dumps({'type': 'error', 'error_code': 'internal_error', 'message': 'Unexpected error. Please report this.'})}\n\n"
+        except AIClientError as e:
+            yield f"data: {json.dumps(ai_sse_error_event('workouts.generate.stream', e, user_id=user_id))}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps(internal_sse_error_event('workouts.generate.stream', e, user_id=user_id))}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -465,6 +452,8 @@ async def regenerate_workout(
         number_of_athletes=request.numberOfAthletes,
         user_profile=user_profile,
         previous_workouts=request.previousWorkouts,
+        user_id=user_id,
+        operation="workouts.regenerate",
     )
 
     # Defer non-critical post-response writes so the workout returns immediately.

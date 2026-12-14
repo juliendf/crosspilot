@@ -96,6 +96,26 @@ Base URL: the container itself (default `http://localhost:8000`). All JSON route
 | POST | `/api/admin/ai-settings/test` | Test the configured AI connection. |
 | POST | `/api/admin/ai-settings/models` | Query the configured provider for available model ids without persisting anything. |
 
+## Error payloads
+
+Failed AI calls (workout generation, regeneration, plan skeleton, plan session) never echo upstream provider text, SDK messages or prompt fragments. Error responses and SSE `error` events carry a fixed shape:
+
+```json
+{"error_code": "ai_unavailable", "message": "AI is temporarily unavailable. Please try again in a moment.", "reference": "9f2c4b7d1a0e"}
+```
+
+| `error_code` | HTTP status | Meaning |
+|---|---|---|
+| `ai_timeout` | 504 | The provider did not answer in time. |
+| `ai_unavailable` | 503 | Transient provider failure (rate limit, 5xx, connection reset). |
+| `ai_invalid_response` | 502 | The provider returned an unusable or unparseable payload. |
+| `ai_error` | 502 | Non-retryable provider failure (auth, permission, unsupported request). |
+| `internal_error` | 500 | Unexpected server failure. |
+
+`message` is a fixed human-readable sentence per code and `reference` is a short correlation id that matches the server log entry for the incident; the full upstream detail is logged server-side under that id, never returned to the client.
+
+The chat endpoint degrades differently: Coach H failures are delivered inside the stream as a fixed fallback sentence (never raw provider text), without an `error_code` payload. Each failure is logged server-side with a correlation id for support.
+
 ## Streaming notes
 
 The two SSE endpoints (`/api/chat/message`, `/api/workouts/generate/stream`) always return HTTP 200; errors are delivered inside the stream body. Reverse proxies must disable buffering — see [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/).

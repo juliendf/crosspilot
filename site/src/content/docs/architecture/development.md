@@ -25,7 +25,7 @@ make down         # stop
 source venv/bin/activate          # create with: python3 -m venv venv
 cd backend && pip install -r requirements.txt -r requirements-dev.txt
 
-make test                         # full suite (910 tests, ~14s, offline)
+make test                         # full suite (999 tests, ~24s, offline)
 make test-v                       # verbose
 make test-cov                     # coverage + HTML report
 ```

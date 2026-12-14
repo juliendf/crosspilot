@@ -36,12 +36,8 @@ from models.training_plan import (
 )
 from models.workout import GeneratedWorkout
 from services import storage_service
-from services.ai_client import (
-    AIInvalidResponseError,
-    AINonTransientError,
-    AITimeoutError,
-    AITransientError,
-)
+from services.ai_client import AIClientError
+from services.ai_errors import ai_http_exception, internal_error_exception
 from services.session_generation_service import (
     generate_session_workout,
     select_recent_feedback_sessions,
@@ -140,49 +136,20 @@ async def _run_session_generation(
             recent_sessions=recent,
             user_profile=user_profile,
         )
-    except AITimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail={
-                "error_code": "ai_timeout",
-                "message": "AI took too long to build the session. Please try again.",
-            },
-        ) from exc
-    except AITransientError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error_code": "ai_unavailable",
-                "message": "AI is temporarily unavailable. Please try again in a moment.",
-            },
-        ) from exc
-    except AIInvalidResponseError as exc:
-        logger.warning("Session generation returned an unusable workout: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_invalid_response",
-                "message": "AI returned an unusable session. Please try again.",
-            },
-        ) from exc
-    except AINonTransientError as exc:
-        # Never surface raw upstream SDK text to the client.
-        logger.exception("Session generation hit a non-transient provider failure")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={
-                "error_code": "ai_error",
-                "message": "AI provider error. Please try again.",
-            },
+    except HTTPException:
+        # Never re-wrap an already-translated error (quota, ownership, ...).
+        raise
+    except AIClientError as exc:
+        # Provider failures are mapped to fixed generic messages with a
+        # correlation id; raw upstream SDK text never reaches the client.
+        raise ai_http_exception(
+            "training_plan.session.generate",
+            exc,
+            user_id=plan.get("userId"),
         ) from exc
     except Exception as exc:
-        logger.exception("Unexpected error in session generation")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "error_code": "internal_error",
-                "message": "Unexpected error. Please report this.",
-            },
+        raise internal_error_exception(
+            "training_plan.session.generate", exc, user_id=plan.get("userId")
         ) from exc
 
 
