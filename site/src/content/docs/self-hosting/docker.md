@@ -24,7 +24,7 @@ services:
       - ./data:/data
 ```
 
-On start, the container runs `alembic upgrade head` (schema migrations) and then starts uvicorn. The healthcheck polls `/readyz` inside the container.
+On start, the container CMD runs `alembic upgrade head` (schema migrations) and then starts uvicorn; independently, the FastAPI lifespan also calls `run_migrations()` when `AUTO_MIGRATE=true` (the default). The healthcheck polls `/readyz` inside the container.
 
 ## The `./data` volume
 
@@ -45,8 +45,8 @@ Symptom of the wrong owner: the container starts but fails on database writes, o
 
 ## Ports
 
-- Inside the container, the app always listens on **8000**.
-- The host port is `CROSSPILOT_PORT` (default `8000`). Change it in `.env` if 8000 is taken: `CROSSPILOT_PORT=8001`.
+- Inside the container, uvicorn listens on `${PORT:-8000}` (the `Dockerfile` CMD), so `PORT=8000` in practice.
+- The host port is `CROSSPILOT_PORT` (default `8000`), mapped to container port 8000. Change it in `.env` if 8000 is taken: `CROSSPILOT_PORT=8001`.
 
 ## PostgreSQL (optional)
 

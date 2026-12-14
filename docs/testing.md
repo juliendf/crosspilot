@@ -4,33 +4,53 @@ This document explains how the CrossPilot backend test suite works, how to run i
 
 ## Overview
 
-The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backend. All external services (Firebase Auth, Firestore, Gemini AI) are mocked so tests run offline, require no API keys, and complete in under a second.
+The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backend. It runs fully offline against a temporary **file-backed SQLite** database through SQLAlchemy, with local email/password auth (Argon2id + JWT) mocked at the FastAPI dependency boundary and AI providers mocked at the client boundary. No API keys, no external services, no Docker required.
 
 | Metric | Value |
 |--------|-------|
-| Framework | pytest 8.x + pytest-asyncio |
-| Test files | 14 |
-| Total tests | 224 |
-| Runtime | ~1.6s |
-| Coverage | ~96% (models 100%, routes 90-100%, services 82-100%, middleware 99%) |
+| Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
+| Test files | 32 |
+| Total tests | 907 |
+| Runtime | ~9s |
+| Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
+| Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |
 
-### What is tested
+### Test file map
 
 | File | Tests | Covers |
 |------|-------|--------|
-| `test_auth.py` | 12 | Auth middleware, token validation (invalid/expired), admin authorization, public endpoints |
-| `test_workouts.py` | 20 | Workout generation, saving, history, retrieval, deletion, rate limit on generate |
-| `test_workouts_routes.py` | 7 | Workout route edge cases: auto-create profile, profile fetch failure, engagement increment failure, Gemini failure, tenant bug, Firestore save error |
-| `test_chat.py` | 7 | Chat SSE streaming, context validation, history passthrough, Gemini failure handling, workout update duration preservation |
-| `test_rate_limit.py` | 13 | Rate limit tier config, enforcement, user profile CRUD, beta code validation |
-| `test_rate_limit_middleware.py` | 17 | Rate limit middleware internals: get_user_usage, get_users_usage_batch, check_rate_limit (new user, under/at limit, unlimited, DB error) |
-| `test_users_routes.py` | 18 | User profile GET/PUT edge cases: missing profile default creation, login recording failure, tier normalization, Firestore errors, beta code when not configured/already approved |
-| `test_feedback.py` | 15 | Feedback submission (validation, context capture, Firestore failure), admin list, admin delete |
-| `test_wods.py` | 12 | WOD creation (admin-only), get today's WOD, delete, history listing |
-| `test_admin.py` | 11 | Admin user management: list users, update user (tier/role), delete user |
-| `test_firestore_service.py` | 54 | Unit tests for every function in firestore_service.py: save/get/delete workout, user profile CRUD, record_user_login with transactional logic, active days computation, WOD operations, feedback operations |
-| `test_admin_service.py` | 18 | Unit tests for admin_service.py: list_users_service (enrichment, batch errors, chunked auth), update_user_service (tier/role/404), delete_user_service (auth failure handling) |
-| `test_gemini_service.py` | 19 | Unit tests for gemini_service.py: knowledge base loading, generate_custom_workout (all parameter combos, group workouts, intensity levels, failures), chat_with_coach (profile injection, history, tool calls, errors) |
+| `test_admin.py` | 11 | Admin user management routes: list, update (tier/role), delete |
+| `test_admin_service.py` | 19 | `admin_service.py`: list_users, update_user, delete_user |
+| `test_ai_client.py` | 11 | `ai_client.py` abstraction layer and provider selection |
+| `test_ai_providers.py` | 42 | Gemini + OpenAI-compatible providers: content generation, streaming, JSON mode / tools fallbacks |
+| `test_ai_settings.py` | 81 | `ai_settings_service.py` + admin AI-settings routes: encryption at rest, env override precedence, connection test, model listing |
+| `test_analytics_service.py` | 20 | `analytics_service.py`: generation events, regeneration analytics |
+| `test_auth_routes.py` | 53 | `/api/auth/*`: register, login, refresh rotation, logout, change-password, me, invite codes, ADMIN_EMAIL / bootstrap-admin promotion |
+| `test_auth.py` | 17 | Auth middleware: JWT validation (invalid/expired), `AUTH_MODE=none`, public endpoints |
+| `test_authorization_audit.py` | 65 | Cross-route ownership/authorization invariants (owner-only reads, admin gating, token-version revocation) |
+| `test_chat.py` | 10 | Chat SSE streaming, context validation, history passthrough, coach failure handling |
+| `test_config.py` | 16 | `config.py` Settings parsing: env coercion, defaults, startup validation |
+| `test_cost_guardrails.py` | 25 | Prompt/input size caps and truncation guardrails |
+| `test_fallback_workout_service.py` | 5 | Deterministic fallback generator when the AI is unavailable |
+| `test_feedback.py` | 15 | Feedback submission (validation, context capture), admin list, admin delete |
+| `test_gemini_service.py` | 58 | `gemini_service.py`: knowledge base loading, workout generation, streaming chat, tool-call fallbacks |
+| `test_payload_bounds.py` | 47 | Request-body size limits, oversized-payload rejection |
+| `test_rate_limit.py` | 14 | Rate limit tier config, enforcement, user profile endpoints |
+| `test_rate_limit_middleware.py` | 29 | Rate limit middleware internals: usage counters, `check_rate_limit`, atomic upserts |
+| `test_regenerate_routes.py` | 25 | `/api/workouts/regenerate` with previous-workout context |
+| `test_self_hosted_phase3.py` | 48 | Self-hosting migration invariants: SQLAlchemy storage, JWT auth, refresh rotation, token-version checks |
+| `test_static_spa.py` | 16 | Static SPA serving, catch-all routing, cache headers |
+| `test_storage_content.py` | 9 | `storage_content.py`: WOD + feedback persistence |
+| `test_storage_service.py` | 18 | `storage_service.py`: user, workout and shared-workout CRUD |
+| `test_storage_training_plans.py` | 17 | `storage_training_plans.py`: plan + session persistence, counters |
+| `test_token_version.py` | 9 | Token-version invalidation on password change / reset |
+| `test_training_plan_sessions.py` | 54 | Per-session generation, adaptive feedback context, PATCH status/difficulty/notes |
+| `test_training_plans.py` | 79 | Training plan models, skeleton generation service, persistence and routes |
+| `test_users_routes.py` | 21 | User profile GET/PUT edge cases: default profile creation, tier normalization, usage stats |
+| `test_wods.py` | 13 | WOD creation, get today's WOD, delete, history listing |
+| `test_workout_validator.py` | 12 | `workout_validator.py`: structure and safety validation of generated workouts |
+| `test_workouts.py` | 29 | Workout generation, saving, history, retrieval, deletion, share links |
+| `test_workouts_routes.py` | 19 | Workout route edge cases: profile auto-create, storage failure, AI failure |
 
 ---
 
@@ -44,7 +64,7 @@ Activate the Python virtual environment before running tests:
 source venv/bin/activate
 ```
 
-No API keys, Firebase credentials, or running Docker containers are needed.
+No API keys or running Docker containers are needed.
 
 ### Commands
 
@@ -88,37 +108,32 @@ make test-cov    # Coverage with terminal + HTML reports
 
 ## Architecture
 
-### The Firebase bootstrap problem
+### Environment-before-import ordering
 
-The most important design decision in this test suite is how Firebase is mocked. The challenge:
-
-1. `services/firestore_service.py` calls `db = firestore.client()` **at module level** (line 9).
-2. This runs the moment any code imports `firestore_service`, which happens transitively when the FastAPI app starts.
-3. If Firebase Admin SDK is not initialized, this crashes immediately.
-
-The solution lives in `conftest.py` and executes **before any backend module is imported**:
+`db/session.py` builds the SQLAlchemy engine at import time from `DATABASE_URL`, so `conftest.py` configures the environment **before any backend module is imported**:
 
 ```python
 # conftest.py (simplified)
 
-# 1. Fake that Firebase is already initialized
-firebase_admin._apps = {"[DEFAULT]": MagicMock()}
+# 1. Point DATABASE_URL at a file-backed SQLite DB in a temp directory
+#    (file-backed, not in-memory, so per-connection transactions behave
+#    correctly for the atomic rate-limit upserts)
+_TEST_DB_DIR = tempfile.mkdtemp(prefix="crosspilot-tests-")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR}/test.db"
 
-# 2. Patch firestore.client() to return a mock DB
-patch.object(firestore_module, "client", return_value=mock_db).start()
+# 2. Disable Alembic auto-migration: schema comes from create_all
+os.environ["AUTO_MIGRATE"] = "false"
 
-# 3. Patch auth.verify_id_token for token verification
-patch.object(auth_module, "verify_id_token", return_value={"uid": "mock-uid"}).start()
-
-# 4. Set dummy env vars
+# 3. Dummy env vars so dotenv doesn't interfere; force the development
+#    profile so the production SECRET_KEY guard does not abort import
 os.environ.setdefault("GEMINI_API_KEY", "test-key")
-os.environ.setdefault("BETA_CODE", "TESTBETA")
+os.environ["ENVIRONMENT"] = "development"
 
-# 5. NOW import the app
+# 4. NOW import the app
 from main import app
 ```
 
-This ordering is critical. If you rearrange imports or add new module-level Firebase calls, tests may break.
+An `autouse` `test_database` fixture drops and recreates all tables around every test, so each test starts from a clean schema. The temp directory is removed at process exit via `atexit`.
 
 ### Patch where it's looked up, not where it's defined
 
@@ -146,23 +161,17 @@ patch("api.routes.workouts.generate_custom_workout", ...)
 
 The codebase uses two import patterns, and the correct patch target differs:
 
-#### Pattern 1: Module import (`from services import firestore_service`)
+#### Pattern 1: Module import (`from services import storage_service`)
 
-Used by `workouts.py` and `chat.py`. Functions are accessed as `firestore_service.save_workout(...)`.
+Used by `workouts.py` and `chat.py`. Functions are accessed as `storage_service.save_workout(...)`.
 
 **Patch target:** Replace the entire module reference.
 
 ```python
-patch("api.routes.workouts.firestore_service", fake_module)
+patch("api.routes.workouts.storage_service", fake_module)
 ```
 
-For `chat.py`, which does the module import inline inside a function body, patch the source:
-
-```python
-patch("services.firestore_service.get_user_profile", mock_fn)
-```
-
-#### Pattern 2: Named import (`from services.firestore_service import get_user_profile`)
+#### Pattern 2: Named import (`from services.storage_service import get_user_profile`)
 
 Used by `users.py`, `feedback.py`, `wods.py`, and `deps.py`. The function is bound directly.
 
@@ -178,52 +187,34 @@ patch("api.deps.get_user_profile", mock_fn)
 
 | Route/Module | Symbol | Patch Target |
 |---|---|---|
-| `workouts.py` | `firestore_service.*` | `api.routes.workouts.firestore_service` (module) |
+| `workouts.py` | `storage_service.*` | `api.routes.workouts.storage_service` (module) |
 | `workouts.py` | `generate_custom_workout` | `api.routes.workouts.generate_custom_workout` |
 | `workouts.py` | `check_rate_limit` | `api.routes.workouts.check_rate_limit` |
+| `workouts.py` | `analytics_service.*` | `api.routes.workouts.analytics_service` (module) |
+| `chat.py` | `storage_service.*` | `api.routes.chat.storage_service` (module) |
 | `chat.py` | `chat_with_coach` | `api.routes.chat.chat_with_coach` |
-| `chat.py` | `firestore_service` | `services.firestore_service.get_user_profile` (inline import) |
+| `chat.py` | `chat_limiter.is_allowed` | `api.routes.chat.chat_limiter.is_allowed` |
 | `users.py` | `get_user_profile` | `api.routes.users.get_user_profile` |
 | `users.py` | `update_user_profile` | `api.routes.users.update_user_profile` |
 | `users.py` | `record_user_login` | `api.routes.users.record_user_login` |
 | `users.py` | `get_user_usage` | `api.routes.users.get_user_usage` |
+| `users.py` | `beta_code_limiter.is_allowed` | `api.routes.users.beta_code_limiter.is_allowed` |
 | `feedback.py` | `save_feedback` | `api.routes.feedback.save_feedback` |
 | `feedback.py` | `get_all_feedback` | `api.routes.feedback.get_all_feedback` |
 | `feedback.py` | `get_user_profile` | `api.routes.feedback.get_user_profile` |
+| `feedback.py` (inline import) | `delete_feedback_service` | `services.storage_service.delete_feedback_service` |
 | `wods.py` | `save_wod` | `api.routes.wods.save_wod` |
 | `wods.py` | `get_wod_by_date` | `api.routes.wods.get_wod_by_date` |
 | `wods.py` | `get_recent_wods` | `api.routes.wods.get_recent_wods` |
+| `wods.py` | `get_user_profile` | `api.routes.wods.get_user_profile` |
 | `wods.py` | `delete_wod_service` | `api.routes.wods.delete_wod_service` |
 | `deps.py` | `get_user_profile` | `api.deps.get_user_profile` |
-| `admin_service.py` | `list_users_service` | `api.routes.admin.list_users_service` |
-| `admin_service.py` | `update_user_service` | `api.routes.admin.update_user_service` |
-| `admin_service.py` | `delete_user_service` | `api.routes.admin.delete_user_service` |
-| `training_plans.py` | `firestore_service.*` | `api.routes.training_plans.firestore_service` (module) |
-| `training_plans.py` | `generate_training_plan_skeleton` | `api.routes.training_plans.generate_training_plan_skeleton` |
-| `training_plans.py` | `check_rate_limit` | `api.routes.training_plans.check_rate_limit` |
+| `admin.py` | `list_users_service` | `api.routes.admin.list_users_service` |
+| `admin.py` | `update_user_service` | `api.routes.admin.update_user_service` |
+| `admin.py` | `delete_user_service` | `api.routes.admin.delete_user_service` |
+| `admin.py` | `get_regeneration_analytics` | `api.routes.admin.get_regeneration_analytics` |
 
-#### Service-layer unit tests (patch at the source)
-
-Service-layer tests patch dependencies directly on the service module rather than at import sites:
-
-| Test File | Symbol | Patch Target |
-|---|---|---|
-| `test_firestore_service.py` | `db` | `services.firestore_service.db` (via `patch.object`) |
-| `test_firestore_service.py` | `firestore.transactional` | `services.firestore_service.firestore.transactional` |
-| `test_admin_service.py` | `get_all_users` | `services.admin_service.get_all_users` |
-| `test_admin_service.py` | `get_users_usage_batch` | `services.admin_service.get_users_usage_batch` |
-| `test_admin_service.py` | `auth` | `services.admin_service.auth` |
-| `test_admin_service.py` | `compute_active_days_last_30` | `services.admin_service.compute_active_days_last_30` |
-| `test_admin_service.py` | `get_user_profile` | `services.admin_service.get_user_profile` |
-| `test_admin_service.py` | `update_user_profile` | `services.admin_service.update_user_profile` |
-| `test_admin_service.py` | `delete_user_data` | `services.admin_service.delete_user_data` |
-| `test_gemini_service.py` | module-level `genai.Client` | `services.gemini_service.genai_client` (via `patch.object`) |
-| `test_gemini_service.py` | `client.models.generate_content` | `services.gemini_service.genai_client.models.generate_content` |
-| `test_gemini_service.py` | `client.chats.create` | `services.gemini_service.genai_client.chats.create` |
-| `test_training_plans.py` | `db` | `services.firestore_service.db` (via `patch.object`) |
-| `test_training_plans.py` | module-level Gemini client | `services.training_plan_service.training_plan_client` (via `patch.object`) |
-| `test_gemini_service.py` | `_load_knowledge_base` | `services.gemini_service._load_knowledge_base` |
-| `test_ai_client.py` | `client.models.generate_content` | `services.ai_client` `GeminiClient.generate_content` takes a mocked provider client |
+Auth dependencies are never patched with `patch()`: they are replaced with FastAPI **dependency overrides** (`app.dependency_overrides[get_current_user_id] = ...`), see the fixtures below.
 
 ---
 
@@ -235,44 +226,63 @@ Service-layer tests patch dependencies directly on the service module rather tha
 |---------|-------------|
 | `client` | Authenticated as `test-user-123`, all services mocked, rate limit allowed |
 | `admin_client` | Authenticated as `admin-user-456` with admin role, all services mocked |
-| `unauthenticated_client` | No auth overrides. Dependency overrides are cleared so the real `verify_firebase_token` runs. |
+| `unauthenticated_client` | No auth overrides. Dependency overrides are cleared so the real JWT verification runs. |
+| `regen_client` | Authenticated client pre-configured for regenerate-endpoint tests (supply events via `mock_storage.list_regeneration_events_by_session`) |
 
 The `client` fixture composes several other fixtures:
 
 ```
 client
-  -> override_auth          (Firebase token -> "test-user-123")
-  -> mock_firestore         (all Firestore functions mocked)
+  -> override_auth           (JWT verification -> "test-user-123")
+  -> mock_storage            (all storage_service functions mocked)
   -> mock_rate_limit_allowed (check_rate_limit returns True)
-  -> mock_rate_limit_usage  (get_user_usage returns canned stats)
+  -> mock_rate_limit_usage   (get_user_usage returns canned stats)
+  -> mock_analytics_service  (analytics logging + regeneration analytics mocked)
 ```
 
 ### Authentication
 
 | Fixture | What it does |
 |---------|-------------|
-| `override_auth` | Overrides `verify_firebase_token` dependency to return `"test-user-123"` |
-| `override_admin_auth` | Overrides both `verify_firebase_token` (returns admin ID) and `get_current_admin` (returns admin `UserProfile`) |
+| `override_auth` | Overrides the `get_current_user_id` dependency to return `"test-user-123"` |
+| `override_admin_auth` | Overrides both `get_current_user_id` (admin ID) and `get_current_admin` (returns admin `UserProfile`) |
+| `mock_user_id` | Returns the string `"test-user-123"` |
+
+### Database
+
+| Fixture | What it does |
+|---------|-------------|
+| `test_database` (autouse) | Drops and recreates all tables around every test (clean schema per test) |
+| `reset_rate_limit_breaker_between_tests` (autouse) | Resets the process-global rate-limit circuit breaker between tests |
 
 ### Mocking services
 
 | Fixture | What it does |
 |---------|-------------|
-| `mock_firestore` | Patches all `firestore_service` functions at every import site. Returns a namespace object so tests can customize: `mock_firestore.get_user_profile.return_value = {...}` |
-| `mock_gemini` | Patches `generate_custom_workout` to return `sample_workout` |
+| `mock_storage` | Patches all `storage_service` functions at every import site. Returns a namespace object so tests can customize: `mock_storage.get_user_profile.return_value = {...}` |
+| `mock_gemini` | Patches `generate_custom_workout` at the workouts route import site to return `sample_workout` |
 | `mock_chat_with_coach` | Patches `chat_with_coach` with a fake async generator yielding two text chunks |
+| `mock_analytics_service` | Patches `analytics_service` at the workouts import site and `get_regeneration_analytics` on admin routes |
+| `mock_admin_service` | Patches `list_users_service`, `update_user_service`, `delete_user_service` on admin routes. Returns namespace for test customisation. |
+| `mock_feedback_delete` | Patches the inline-imported `delete_feedback_service` in the feedback delete endpoint. |
 | `mock_rate_limit_allowed` | `check_rate_limit` returns `True` |
 | `mock_rate_limit_exceeded` | `check_rate_limit` returns `False` |
 | `mock_rate_limit_usage` | `get_user_usage` returns `{"count": 2, "limit": 7, "weekStart": "2026-01-01"}` |
-| `mock_admin_service` | Patches `list_users_service`, `update_user_service`, `delete_user_service` on admin routes. Returns namespace for test customisation. |
-| `mock_feedback_delete` | Patches the inline-imported `delete_feedback_service` in the feedback delete endpoint. |
+| `mock_chat_rate_limiter` | Allows all per-minute chat rate-limit checks |
+| `mock_beta_code_limiter` | Allows all beta-code rate-limit checks |
+
+### Settings / environment
+
+| Fixture | What it does |
+|---------|-------------|
+| `saas_rate_limits` | Forces `ENABLE_RATE_LIMITS=true` for one test and resets the lru-cached `get_settings()` afterwards |
+| `custom_knowledge_env` | Points `CUSTOM_KNOWLEDGE_PATH` at a temp file and clears the knowledge-base caches. Returns the path; tests write/edit the file to exercise reloads. |
 
 ### Data
 
 | Fixture | What it does |
 |---------|-------------|
 | `sample_workout` | A deterministic `GeneratedWorkout` (AMRAP, 20 min) for assertions |
-| `mock_user_id` | Returns the string `"test-user-123"` |
 
 ---
 
@@ -283,8 +293,8 @@ client
 1. **Identify the endpoint** and which route file handles it.
 2. **Check the imports** at the top of that route file to determine the correct patch targets.
 3. **Choose a client fixture**: `client` (authenticated), `admin_client` (admin), or `unauthenticated_client` (no auth).
-4. **Write the test** as an `async def test_*` method inside a `Test*` class.
-5. **Customize mocks** via `mock_firestore.some_function.return_value = ...` in the test body.
+4. **Write the test** as an `async def test_*` method inside a `Test*` class (`asyncio_mode = auto` in `pytest.ini` means no `@pytest.mark.asyncio` needed).
+5. **Customize mocks** via `mock_storage.some_function.return_value = ...` in the test body.
 6. **Assert** on status code, response body, and mock call counts.
 
 ### Example: Testing a new endpoint
@@ -296,16 +306,16 @@ Suppose you add `POST /api/workouts/favorite` in `workouts.py`:
 @router.post("/favorite")
 async def favorite_workout(
     workout_id: str,
-    user_id: str = Depends(verify_firebase_token)
+    user_id: str = Depends(get_current_user_id)
 ):
-    firestore_service.favorite_workout(user_id, workout_id)
+    storage_service.favorite_workout(user_id, workout_id)
     return {"status": "favorited"}
 ```
 
-Because `workouts.py` uses `from services import firestore_service` (module import), and `conftest.py` already patches the entire module, you just need to add the new function to the `fake_module` in `conftest.py`:
+Because `workouts.py` uses `from services import storage_service` (module import), and `conftest.py` already patches the entire module, you just need to add the new function to the `fake_module` in `conftest.py`:
 
 ```python
-# In conftest.py mock_firestore fixture
+# In conftest.py mock_storage fixture
 favorite_workout_mock = MagicMock(return_value=None)
 fake_module.favorite_workout = favorite_workout_mock
 ```
@@ -315,14 +325,14 @@ Then write the test:
 ```python
 # In test_workouts.py
 class TestFavoriteWorkout:
-    async def test_favorite_success(self, client, mock_firestore):
+    async def test_favorite_success(self, client, mock_storage):
         """Successfully favorite a workout."""
         response = await client.post("/api/workouts/favorite", json={
             "workout_id": "w1",
         })
         assert response.status_code == 200
         assert response.json()["status"] == "favorited"
-        mock_firestore.favorite_workout.assert_called_once()
+        mock_storage.favorite_workout.assert_called_once()
 ```
 
 ### Example: Testing a new route file
@@ -331,13 +341,13 @@ If you create a new route file like `api/routes/analytics.py` with named imports
 
 ```python
 # analytics.py
-from services.firestore_service import get_user_analytics
+from services.storage_service import get_user_analytics
 ```
 
 You must add a patch for the import site in `conftest.py`:
 
 ```python
-# In mock_firestore fixture patches list
+# In mock_storage fixture patches list
 patch("api.routes.analytics.get_user_analytics", some_mock),
 ```
 
@@ -374,7 +384,7 @@ async def test_blocked(self, client, mock_gemini, mock_rate_limit_exceeded):
 2. **Create a fresh client with its own patch** (for isolation):
 
 ```python
-async def test_rate_limited(self, override_auth, mock_firestore, mock_rate_limit_usage):
+async def test_rate_limited(self, override_auth, mock_storage, mock_rate_limit_usage):
     with patch("api.routes.workouts.check_rate_limit", new_callable=AsyncMock, return_value=False):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -388,14 +398,14 @@ async def test_rate_limited(self, override_auth, mock_firestore, mock_rate_limit
 
 ### When you add a new route or endpoint
 
-1. Determine the import pattern (module vs. named) and add patch targets to `mock_firestore` in `conftest.py`.
+1. Determine the import pattern (module vs. named) and add patch targets to the appropriate `mock_*` fixture in `conftest.py`.
 2. If the route imports a new service function via named import, add a `patch("api.routes.<module>.<function>", mock)` entry.
 3. Register the mock on the `fake_module` namespace if the route uses module-style imports.
 4. Write at least one success test, one validation/edge case, and one failure test.
 
 ### When you add a new service function
 
-1. Create a `MagicMock` for it in `conftest.py`'s `mock_firestore` fixture.
+1. Create a `MagicMock` for it in the relevant `conftest.py` fixture.
 2. Attach it to `fake_module` (for module-style importers).
 3. Add patch entries for every route that imports it by name.
 
@@ -405,11 +415,11 @@ This is the most common source of test breakage. If you change:
 
 ```python
 # FROM (module import)
-from services import firestore_service
-firestore_service.do_thing()
+from services import storage_service
+storage_service.do_thing()
 
 # TO (named import)
-from services.firestore_service import do_thing
+from services.storage_service import do_thing
 do_thing()
 ```
 
@@ -435,41 +445,12 @@ Common causes:
 
 | Symptom | Likely cause |
 |---------|-------------|
-| `ImportError` or `ModuleNotFoundError` | Firebase mock not running before import. Check conftest.py ordering. |
+| `ImportError` or `ModuleNotFoundError` | Environment not configured before import. Check conftest.py ordering — `DATABASE_URL` must be set before `from main import app`. |
 | Test gets 500 instead of expected code | A mock is missing or patched at the wrong location. Check import pattern in the route file. |
-| Test hits real Firestore/Gemini | Patch target is wrong (source vs. import site). |
+| Test hits the real Gemini/OpenAI-compatible provider | Patch target is wrong (source vs. import site). |
 | `MagicMock` not callable as async | Use `AsyncMock` instead of `MagicMock` for `async def` functions. |
 | Rate limit test gets 200 instead of 429 | The `client` fixture injects `mock_rate_limit_allowed` which overrides your rate limit mock. Use a separate client. |
-
-### Keeping coverage healthy
-
-Current coverage by area:
-
-| Area | Coverage | Notes |
-|------|----------|-------|
-| `models/*` | 100% | All Pydantic models fully covered |
-| `services/admin_service.py` | 100% | Full unit test coverage |
-| `services/firestore_service.py` | 99% | Missing: double-exception fallback in `get_recent_wods` (lines 316-317) |
-| `api/routes/admin.py` | 100% | — |
-| `api/routes/feedback.py` | 100% | — |
-| `api/routes/training_plans.py` | 99% | Missing: save-failure branch of the count helper |
-| `services/training_plan_service.py` | 98% | Missing: empty-response guard and metric-restriction fallback |
-| `models/training_plan.py` | 97% | Missing: blank/empty targetDate guards |
-| `api/routes/wods.py` | 100% | — |
-| `api/routes/users.py` | 99% | Missing: HTTPException re-raise in update_profile (line 108) |
-| `api/routes/workouts.py` | 92% | Missing: sharing/favorites endpoints (lines 120-122, 137-139) |
-| `api/routes/chat.py` | 90% | Missing: profile fetch exception branch (lines 31-32) |
-| `api/middleware/rate_limit.py` | 99% | Missing: line 88 |
-| `services/gemini_service.py` | 82% | Missing: fallback update regex logic (lines 376-391), some logging paths |
-| `api/deps.py` | 69% | Missing: admin dependency paths (partially tested via route tests but overridden) |
-| `api/middleware/auth.py` | 64% | Missing: Firebase SDK init code (lines 13-24), generic exception handler (lines 49-50) |
-| `main.py` | 93% | Missing: lines 26, 58-59 |
-| **TOTAL** | **96%** | |
-
-Remaining low-coverage areas are diminishing returns:
-- `auth.py` lines 13-24 are the Firebase SDK initialization that runs at import time — would require mocking `firebase_admin._apps` state.
-- `deps.py` lines 20-22, 33 are `get_current_admin` dependency paths that are overridden in tests.
-- `gemini_service.py` lines 376-391 are the fallback regex-based intent detection in `chat_with_coach` when Gemini doesn't call the tool.
+| Test leaks state into the next test | Write to the real DB instead of a mocked storage function; the autouse `test_database` fixture only resets schema, not mocked return values. |
 
 ---
 
@@ -477,24 +458,42 @@ Remaining low-coverage areas are diminishing returns:
 
 ```
 backend/
-  pytest.ini              # pytest configuration (asyncio_mode=auto, verbose)
+  pytest.ini              # pytest configuration (asyncio_mode=auto, verbose, warning filters)
   tests/
     __init__.py           # Package marker
-    conftest.py           # Shared fixtures, Firebase mocking, client setup
-    test_training_plans.py # Training plan models, service, persistence and routes (78)
+    conftest.py           # Shared fixtures, SQLite env setup, patch sites, client setup
     test_admin.py         # Admin user management route tests (11)
-    test_admin_service.py # Admin service unit tests (18)
-    test_auth.py          # Authentication and authorization tests (12)
-    test_chat.py          # Chat SSE streaming tests (7)
+    test_admin_service.py # Admin service unit tests (19)
+    test_ai_client.py     # AI client abstraction layer tests (11)
+    test_ai_providers.py  # Gemini + OpenAI-compatible provider tests (42)
+    test_ai_settings.py   # Admin-managed AI settings tests (81)
+    test_analytics_service.py # Analytics service tests (20)
+    test_auth.py          # Auth middleware and authorization tests (17)
+    test_auth_routes.py   # /api/auth/* route tests (53)
+    test_authorization_audit.py # Cross-route authorization invariants (65)
+    test_chat.py          # Chat SSE streaming tests (10)
+    test_config.py        # Settings/config parsing tests (16)
+    test_cost_guardrails.py # Prompt-size guardrail tests (25)
+    test_fallback_workout_service.py # Fallback generator tests (5)
     test_feedback.py      # Feedback submission and admin management tests (15)
-    test_firestore_service.py  # Firestore service unit tests (54)
-    test_gemini_service.py     # Gemini service unit tests (19)
-    test_rate_limit.py         # Rate limiting and user profile endpoint tests (13)
-    test_rate_limit_middleware.py  # Rate limit middleware unit tests (17)
-    test_users_routes.py       # User profile route edge case tests (18)
-    test_wods.py               # Workout of the Day CRUD tests (12)
-    test_workouts.py           # Workout CRUD tests (20)
-    test_workouts_routes.py    # Workout route edge case tests (7)
+    test_gemini_service.py     # Gemini service unit tests (58)
+    test_payload_bounds.py     # Payload size limit tests (47)
+    test_rate_limit.py         # Rate limiting and user profile endpoint tests (14)
+    test_rate_limit_middleware.py  # Rate limit middleware unit tests (29)
+    test_regenerate_routes.py  # Regenerate endpoint tests (25)
+    test_self_hosted_phase3.py # Self-hosting storage/auth invariants (48)
+    test_static_spa.py         # Static SPA serving tests (16)
+    test_storage_content.py    # WOD/feedback persistence tests (9)
+    test_storage_service.py    # User/workout persistence tests (18)
+    test_storage_training_plans.py # Plan persistence tests (17)
+    test_token_version.py      # Token-version revocation tests (9)
+    test_training_plan_sessions.py # Session generation tests (54)
+    test_training_plans.py     # Training plan model/service/route tests (79)
+    test_users_routes.py       # User profile route edge case tests (21)
+    test_wods.py               # Workout of the Day CRUD tests (13)
+    test_workout_validator.py  # Workout validation tests (12)
+    test_workouts.py           # Workout CRUD tests (29)
+    test_workouts_routes.py    # Workout route edge case tests (19)
 ```
 
 ## CI Integration
@@ -502,18 +501,18 @@ backend/
 The repository includes a GitHub Actions workflow at `.github/workflows/backend-tests.yml` that:
 
 1. Runs on PRs and pushes to `main` when backend files change.
-2. Installs Python 3.11 and dependencies from `requirements.txt` and `requirements-dev.txt`.
+2. Installs Python and dependencies from `requirements.txt` and `requirements-dev.txt`.
 3. Runs the full test suite with coverage.
-4. Enforces a minimum coverage threshold of 90%.
+4. Enforces a minimum coverage threshold of 90% (`--cov-fail-under=90`).
 
 ## Dependencies
 
-Testing dependencies live in `backend/requirements-dev.in` / `backend/requirements-dev.txt` (kept out of the production Docker image):
+Testing dependencies live in `backend/requirements-dev.txt` (kept out of the production Docker image):
 
 ```
-pytest==9.2.0
-pytest-asyncio==1.5.0
-pytest-cov==7.1.0
+pytest
+pytest-asyncio
+pytest-cov
 ```
 
 The test suite also relies on `httpx` (for `AsyncClient` / `ASGITransport`) which is already a backend dependency.

@@ -90,7 +90,7 @@ and run `docker compose up -d` as above.
 
 ## First-run Setup Wizard
 
-The first account created through the wizard becomes the **admin**. The wizard walks you through:
+When `ADMIN_EMAIL` is **unset**, the first account created through the wizard becomes the **admin** (guarded by a one-time bootstrap marker, so concurrent registrations yield at most one admin). If `ADMIN_EMAIL` is **set**, the first registrant is a regular user and only a registration matching that exact email is promoted — admin promotion happens at registration only, never on login. The wizard walks you through:
 
 1. Creating the admin account (email + password).
 2. Confirming the AI provider settings — you can also manage them later from the Admin Dashboard (`GET /api/config` exposes which features are enabled at runtime).
@@ -103,4 +103,10 @@ After that: [generate your first workout](/start/first-workout/).
 curl -s http://localhost:8000/readyz
 ```
 
-returns `{"status":"ok"}` when the container is healthy. The container healthcheck uses the same endpoint.
+returns:
+
+```json
+{"status":"ready","checks":{"api":"healthy","database":"healthy"}}
+```
+
+(or HTTP 503 with `{"status":"not_ready","checks":{"api":"healthy","database":"unhealthy"}}` if the database is unreachable). The container healthcheck uses the same endpoint. `GET /healthz` and its legacy alias `GET /health` return `{"status":"healthy","commit_sha":"..."}` for a basic liveness check.

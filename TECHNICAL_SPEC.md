@@ -1,5 +1,7 @@
 # CrossPilot - Technical Specification
 
+> **Superseded**: This document describes the legacy Firebase/Cloud Run architecture and is kept for historical reference only. See the published documentation in `site/src/content/docs/` and `AGENTS.md` for the current self-hosted architecture.
+
 ## Overview
 
 This document provides complete technical specifications for implementing the CrossPilot application. For product requirements, see [REQUIREMENTS.md](./REQUIREMENTS.md).

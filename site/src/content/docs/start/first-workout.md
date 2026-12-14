@@ -11,7 +11,7 @@ Open the app at `http://localhost:8000` and go to the workout generator. You cho
 
 - **Fitness level** — beginner to advanced.
 - **Intensity** — how hard the session should hit.
-- **Focus** — race simulation, strength bias, compromised run, station pure, or duo partner.
+- **Focus** — one of 16 presets (long intensity, race simulation, strength & tech, Olympic power, gymnastic skill, metcon grind, duo partner, grip, …) or none.
 - **Equipment** — what you actually have available.
 
 The result is a structured session with a title, blocks, and a `timerConfig` derived from its format. Save it to your library (workout history) when you like it.

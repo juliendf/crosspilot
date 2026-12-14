@@ -1,5 +1,7 @@
 # CrossPilot - Product Requirements
 
+> **Superseded**: This document describes the legacy Firebase/Cloud Run architecture and is kept for historical reference only. See the published documentation in `site/src/content/docs/` and `AGENTS.md` for the current self-hosted architecture.
+
 ## Project Overview
 
 **Role:** Act as a Senior Product Manager and Lead Architect  

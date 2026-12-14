@@ -21,7 +21,7 @@ CrossPilot handles this with adaptive plans: sessions are generated on demand fr
 
 ### AI workout generation
 
-Sessions are generated around your fitness level, target intensity and focus — race simulation, strength bias, compromised run, station pure or duo partner — plus the equipment you declare. Every workout comes with a timer configuration matched to its format.
+Sessions are generated around your fitness level, target intensity and focus — 16 presets spanning long intensity, running, race simulation, functional skills, weight loss, strength & tech, Olympic power, gymnastic skill, metcon grind, base strength, functional bodybuilding, sweat, metabolism, duo partner, easy recovery and grip — plus the equipment you declare. Every workout comes with a timer configuration matched to its format.
 
 ### Smart timer
 

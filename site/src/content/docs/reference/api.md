@@ -9,7 +9,9 @@ Base URL: the container itself (default `http://localhost:8000`). All JSON route
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/readyz` | none | Unauthenticated health check used by the container healthcheck. |
+| GET | `/readyz` | none | Readiness check: verifies the database. `200 {"status":"ready","checks":{"api":"healthy","database":"healthy"}}`, or `503 {"status":"not_ready","checks":{"api":"healthy","database":"unhealthy"}}` when the database is unreachable. Used by the container healthcheck. |
+| GET | `/healthz` | none | Liveness check: `200 {"status":"healthy","commit_sha":"<commit or unknown>"}`. |
+| GET | `/health` | none | Legacy alias of `/healthz`, same payload. |
 | GET | `/api/config` | none | Public non-secret runtime flags: `authMode`, `allowRegistration`, `aiProvider`, `needsSetup`, … |
 
 ## Auth
@@ -91,6 +93,7 @@ Base URL: the container itself (default `http://localhost:8000`). All JSON route
 | GET | `/api/admin/ai-settings` | Read AI provider settings (gated by `ALLOW_UI_AI_CONFIG`). |
 | PUT | `/api/admin/ai-settings` | Update AI provider settings. |
 | POST | `/api/admin/ai-settings/test` | Test the configured AI connection. |
+| POST | `/api/admin/ai-settings/models` | Query the configured provider for available model ids without persisting anything. |
 
 ## Streaming notes
 

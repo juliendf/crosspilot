@@ -4,7 +4,7 @@ AI-powered Hyrox and CrossFit hybrid training, in a single Docker container. Cro
 
 ## Features
 
-- **AI Workout Generation** — personalized Hyrox/CrossFit sessions based on your fitness level, intensity, focus (race simulation, strength bias, compromised run, station pure, duo partner) and available equipment.
+- **AI Workout Generation** — personalized Hyrox/CrossFit sessions based on your fitness level, intensity, focus (16 presets including long intensity, race simulation, strength & tech, gymnastic skill, duo session, grip) and available equipment.
 - **Smart Timer** — automatically configured per workout format: `FOR_TIME`, `AMRAP`, `EMOM`, `TABATA`.
 - **Coach H Chat** — an AI coach that knows your workout and can adjust intensity or duration, swap exercises for your equipment, give pacing strategies, and explain movement standards. Streaming responses; the coach can modify the workout in place mid-conversation.
 - **Adaptive Training Plans** — multi-week plans whose sessions are generated on demand and adapted from your recent completed/skipped sessions and perceived difficulty.
@@ -12,7 +12,7 @@ AI-powered Hyrox and CrossFit hybrid training, in a single Docker container. Cro
   - **Gemini** (managed API, default), or
   - any **OpenAI-compatible endpoint**: OpenAI, OpenRouter, or a local **Ollama**.
 - **First-Run Setup Wizard** — the first admin account is created through the UI; no CLI bootstrap needed.
-- **Admin Dashboard** — AI provider settings, analytics and user management behind `ADMIN_EMAIL`.
+- **Admin Dashboard** — AI provider settings, analytics and user management behind the admin role (`ADMIN_EMAIL` or the Setup Wizard bootstrap).
 - Single-user homelab mode (`AUTH_MODE=none`) that skips login entirely.
 - Mobile-friendly, installable PWA (React 18 + TypeScript + Vite + Tailwind CSS; FastAPI backend).
 
@@ -98,7 +98,8 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `ALLOW_REGISTRATION` | `true` | Allow new sign-ups. |
 | `REQUIRE_INVITE_CODE` | `false` | Require an invite code at registration. |
 | `INVITE_CODE` | *(none)* | The invite code checked when `REQUIRE_INVITE_CODE=true`. Legacy `BETA_CODE` is still accepted as a fallback. |
-| `ADMIN_EMAIL` | *(none)* | Email promoted to admin on registration/login (unlocks `/api/admin` and the admin dashboard). |
+| `BETA_CODE` | *(none)* | Legacy alias for `INVITE_CODE`, still accepted as a fallback at registration. |
+| `ADMIN_EMAIL` | *(none)* | When set, only a registration with this exact email is promoted to admin (unlocks `/api/admin` and the admin dashboard). Promotion happens at registration only, never on login. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token lifetime. |
 | `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS behind a reverse proxy, so auth cookies are marked `Secure`. |
@@ -127,6 +128,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `AI_BASE_URL` | *(none)* | OpenAI-compatible base URL, e.g. `http://host.docker.internal:11434/v1` (Ollama), `https://openrouter.ai/api/v1` (OpenRouter). |
 | `AI_MODEL` | *(none)* | Model id for the OpenAI-compatible provider. |
 | `AI_API_KEY` | *(none)* | API key for the OpenAI-compatible provider (optional for local Ollama). |
+| `OPENAI_API_KEY` | *(none)* | Legacy alias read into settings; prefer `AI_API_KEY`. |
 | `AI_TIMEOUT_SECONDS` | `20` | Request timeout for AI calls. |
 | `AI_SUPPORTS_JSON_MODE` | `auto` | `auto`, `true` or `false`. Force `false` for endpoints that do not support structured/JSON output. |
 | `AI_SUPPORTS_TOOLS` | `auto` | `auto`, `true` or `false`. Controls tool calling (Coach H workout updates). Force `false` for endpoints without tool support. |
@@ -179,6 +181,8 @@ Terminate TLS with certbot or your usual setup, and set `COOKIE_SECURE=true` in 
 
 Prerequisites: Python 3.11+, Node.js 18+, Docker.
 
+The dev stack loads **`backend/.env`** (not the root `.env`): `docker-compose.dev.yml` sets `ENVIRONMENT=development` and a SQLite `DATABASE_URL` inline, and reads optional overrides from `./backend/.env` (for example `GEMINI_API_KEY`). The root `.env` (copied from `.env.example`) is for the self-hosted `docker-compose.yml` stack, which loads it via `env_file`.
+
 ```bash
 git clone https://github.com/juliendf/crosspilot.git
 cd crosspilot
@@ -201,9 +205,16 @@ npm run lint                # eslint --max-warnings 0
 
 CI enforces a 90% backend coverage floor on PRs to `main`.
 
+## Documentation
+
+- Published documentation site: <https://juliendf.github.io/crosspilot/> (source in `site/src/content/docs/`)
+- Agent and contributor instructions: [AGENTS.md](AGENTS.md)
+- Backend testing guide: [docs/testing.md](docs/testing.md)
+- Future work notes and templates: [planning/](planning/)
+
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, branch naming, commit conventions and the PR checklist.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, branch naming, commit conventions and the PR checklist. Documentation must be updated in the same PR as the code change — see the Documentation Sync rule in [AGENTS.md](AGENTS.md).
 
 ## Security
 

@@ -28,8 +28,8 @@ Development environments (`ENVIRONMENT=development`) apply a deterministic fallb
 
 ## Admin access
 
-- **`ADMIN_EMAIL`** — any registration or login matching this email is promoted to admin, unlocking `/api/admin` and the Admin Dashboard (AI settings, analytics, user management).
-- The **first account created through the First-Run Setup Wizard** becomes admin automatically.
+- **`ADMIN_EMAIL`** — when set, only a registration whose email matches this address exactly is promoted to admin, unlocking `/api/admin` and the Admin Dashboard (AI settings, analytics, user management). The first registrant stays a regular user. Promotion happens **at registration only**; logging in with that email later does not grant admin.
+- **No `ADMIN_EMAIL`** — the **first account created through the First-Run Setup Wizard** becomes admin automatically. A transactional bootstrap marker records that the slot has been used, so concurrent registrations yield at most one admin and upgraded instances are never re-bootstrapped.
 
 ## Tokens and cookies
 

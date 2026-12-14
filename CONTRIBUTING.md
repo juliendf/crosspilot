@@ -10,6 +10,8 @@ By contributing, you agree that your contributions will be licensed under the AG
 
 Prerequisites: Python 3.11+, Node.js 18+, Docker (with the `docker compose` plugin), GNU `make`.
 
+Environment files: the self-hosted stack (`docker-compose.yml`) loads the root **`.env`** (copy `.env.example`). The dev stack (`docker-compose.dev.yml`) sets `ENVIRONMENT=development` and a SQLite `DATABASE_URL` inline and loads optional overrides from **`backend/.env`** — put dev-only secrets such as `GEMINI_API_KEY` there, not in the root `.env`.
+
 ### Backend
 
 ```bash
@@ -73,6 +75,10 @@ cd frontend && npm run build && npm run lint
 
 Every new backend module needs at least one success test, one edge case and one failure test. Tests must run offline — no real API keys or network calls. See `docs/testing.md` for the fixture reference and patching strategy.
 
+## Documentation Sync (Mandatory in Same PR)
+
+Documentation ships with the code change, not after it. Every PR that changes behavior must update the affected docs in the same PR: env vars → `.env.example`, `backend/config.py`, `README.md`, `site/src/content/docs/reference/environment.md`; routes/shapes/health endpoints → `AGENTS.md` and `site/src/content/docs/reference/api.md`; auth/security/rate limits/proxy → `AGENTS.md` and the relevant `site/src/content/docs/` pages; CLI/Docker/compose/migrations → `AGENTS.md`, `site/src/content/docs/self-hosting/docker.md`, `README.md`; presets/features/AI providers → `README.md` and the site pages; test fixtures/counts → `docs/testing.md`, `AGENTS.md`, `site/src/content/docs/architecture/development.md`. The full table lives in [AGENTS.md](AGENTS.md#documentation-sync-mandatory-in-same-pr). If any `site/` file was touched, run `cd site && ASTRO_TELEMETRY_DISABLED=1 npm run build && npm run check:links` before opening the PR.
+
 ## PR Checklist
 
 Before opening (or requesting review on) a pull request:
@@ -81,8 +87,10 @@ Before opening (or requesting review on) a pull request:
 - [ ] Branch is up to date with the target branch; no unrelated changes included
 - [ ] `python -m pytest --cov=. --cov-fail-under=90` passes locally
 - [ ] `npm run build` and `npm run lint` pass locally (when frontend was touched)
-- [ ] New env vars are documented in `.env.example`, `backend/config.py` and the README table
-- [ ] New API routes are reflected in `AGENTS.md` and `README.md`
+- [ ] `cd site && ASTRO_TELEMETRY_DISABLED=1 npm run build && npm run check:links` passes (when any `site/` file was touched)
+- [ ] Documentation is updated in this PR per the Documentation Sync rule above
+- [ ] New env vars are documented in `.env.example`, `backend/config.py`, `README.md` and `site/src/content/docs/reference/environment.md`
+- [ ] New API routes are reflected in `AGENTS.md` and `site/src/content/docs/reference/api.md`
 - [ ] No secrets committed (`.env`, API keys, database files)
 - [ ] License headers/AGPL compliance considered if you vendored third-party code
 

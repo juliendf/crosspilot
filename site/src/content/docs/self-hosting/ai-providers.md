@@ -51,7 +51,7 @@ Two variables tell CrossPilot what your endpoint can do:
 | `AI_SUPPORTS_JSON_MODE` | `auto` (default), `true`, `false` | Structured/JSON output for workout generation. |
 | `AI_SUPPORTS_TOOLS` | `auto` (default), `true`, `false` | Tool calling — Coach H modifying the workout in place mid-chat. |
 
-`auto` probes the endpoint and falls back gracefully. Force `false` for endpoints that do not support these features; Coach H then advises in chat without editing the workout card.
+`auto` sends the capability request and falls back gracefully if the endpoint rejects it: on an HTTP 400/422 response, CrossPilot retries once without JSON mode / without tools (no upfront probe). Force `false` for endpoints that do not support these features; Coach H then advises in chat without editing the workout card.
 
 ## Admin AI UI
 
@@ -73,4 +73,4 @@ cat > ./data/custom_knowledge.md <<'EOF'
 EOF
 ```
 
-The file is appended to the AI system context for generation and chat, so your templates, constraints and preferences shape every workout without touching code. Restart the container after changing the file.
+The file is injected into the AI system context for **workout generation**, **training-plan session generation** (which reuses the workout generator) and **Coach H chat** — all through `_load_knowledge_base()` in `gemini_service.py`. It is **not** injected into the training-plan skeleton prompt, which uses its own static system instruction. Restart the container after changing the file (the content is cached and reloaded when the file's mtime/size changes).
