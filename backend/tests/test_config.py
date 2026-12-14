@@ -55,6 +55,7 @@ CONFIG_ENV_KEYS = [
     "AI_SUPPORTS_TOOLS",
     "ALLOW_UI_AI_CONFIG",
     "ALLOWED_ORIGINS",
+    "PUBLIC_BASE_URL",
     "STATIC_DIR",
     "TZ",
     "CUSTOM_KNOWLEDGE_PATH",
@@ -287,6 +288,36 @@ class TestValidateStartup:
             and record.levelno == logging.WARNING
             for record in caplog.records
         )
+
+
+class TestPublicBaseUrl:
+    """PUBLIC_BASE_URL parsing, normalization and validation."""
+
+    def test_unset_defaults_to_none(self):
+        """PUBLIC_BASE_URL is optional: unset resolves to None."""
+        settings = fresh_settings()
+        assert settings.public_base_url is None
+
+    def test_empty_string_treated_as_none(self):
+        """An empty PUBLIC_BASE_URL is treated as unset."""
+        settings = fresh_settings(PUBLIC_BASE_URL="   ")
+        assert settings.public_base_url is None
+
+    def test_trailing_slash_and_whitespace_stripped(self):
+        """Surrounding whitespace and a trailing '/' are stripped."""
+        settings = fresh_settings(PUBLIC_BASE_URL="  https://gym.example.com/  ")
+        assert settings.public_base_url == "https://gym.example.com"
+
+    def test_valid_http_url_kept(self):
+        """Plain http:// URLs are accepted."""
+        settings = fresh_settings(PUBLIC_BASE_URL="http://localhost:8000")
+        assert settings.public_base_url == "http://localhost:8000"
+
+    def test_invalid_scheme_raises(self):
+        """Values without an http(s) scheme fail validation."""
+        with configure_env(PUBLIC_BASE_URL="gym.example.com"):
+            with pytest.raises(ValueError, match="PUBLIC_BASE_URL"):
+                get_settings()
 
 
 class TestPublicConfigEndpoint:

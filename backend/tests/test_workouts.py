@@ -309,6 +309,43 @@ class TestShareWorkout:
         assert "share-id-abc" in data["shareUrl"]
         mock_storage.create_shared_workout.assert_called_once()
 
+    async def test_share_workout_relative_url_without_public_base_url(
+        self, client, mock_storage, sample_workout, monkeypatch
+    ):
+        """Without PUBLIC_BASE_URL the share URL is relative to the origin."""
+        monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+        mock_storage.create_shared_workout.return_value = "share-id-abc"
+
+        response = await client.post(
+            "/api/workouts/share",
+            json=sample_workout.model_dump(),
+        )
+
+        assert response.status_code == 200
+        assert response.json()["shareUrl"] == "/shared/share-id-abc"
+        assert "crosspilot.app" not in response.text
+
+    async def test_share_workout_absolute_url_with_public_base_url(
+        self, client, mock_storage, sample_workout, monkeypatch
+    ):
+        """PUBLIC_BASE_URL makes the share URL absolute (trailing '/' stripped)."""
+        from config import reset_settings_cache
+
+        mock_storage.create_shared_workout.return_value = "share-id-abc"
+        monkeypatch.setenv("PUBLIC_BASE_URL", "https://gym.example.com/")
+        reset_settings_cache()
+        try:
+            response = await client.post(
+                "/api/workouts/share",
+                json=sample_workout.model_dump(),
+            )
+        finally:
+            monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+            reset_settings_cache()
+
+        assert response.status_code == 200
+        assert response.json()["shareUrl"] == "https://gym.example.com/shared/share-id-abc"
+
     async def test_share_workout_unauthenticated(self, unauthenticated_client, sample_workout):
         """Return 401/403 when no auth token is provided."""
         response = await unauthenticated_client.post(

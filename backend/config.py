@@ -18,7 +18,7 @@ The settings object is cached with `@lru_cache`; tests can invalidate it with
 import logging
 import os
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 
@@ -117,6 +117,30 @@ def _get_choice(
     return value
 
 
+def _get_public_base_url(raw: str) -> Optional[str]:
+    """Normalize the PUBLIC_BASE_URL env var into an absolute base URL or None.
+
+    Args:
+        raw: Raw environment value (may be unset or empty).
+
+    Returns:
+        The URL without surrounding whitespace or a trailing ``/``; ``None``
+        when the value is empty or unset.
+
+    Raises:
+        ValueError: If a non-empty value does not start with ``http://`` or
+            ``https://``.
+    """
+    value = raw.strip()
+    if not value:
+        return None
+    if not (value.startswith("http://") or value.startswith("https://")):
+        raise ValueError(
+            f"Invalid PUBLIC_BASE_URL: {raw!r} (must start with http:// or https://)"
+        )
+    return value.rstrip("/")
+
+
 class Settings(BaseModel):
     """Typed application settings loaded from environment variables.
 
@@ -167,6 +191,7 @@ class Settings(BaseModel):
 
     # --- Serving / misc ---
     allowed_origins: str = "http://localhost:5173"
+    public_base_url: Optional[str] = None
     static_dir: str = "/app/static"
     tz: str = "UTC"
     custom_knowledge_path: str = "/data/custom_knowledge.md"
@@ -229,6 +254,7 @@ class Settings(BaseModel):
             ),
             allow_ui_ai_config=_get_bool("ALLOW_UI_AI_CONFIG", True),
             allowed_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
+            public_base_url=_get_public_base_url(os.getenv("PUBLIC_BASE_URL", "")),
             static_dir=os.getenv("STATIC_DIR", "/app/static"),
             tz=os.getenv("TZ", "UTC"),
             custom_knowledge_path=os.getenv(

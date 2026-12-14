@@ -87,7 +87,7 @@ State: React hooks + Zustand. Styling: Tailwind CSS dark theme + Headless UI + L
 | POST | `/api/workouts/save` | Save to the user's library |
 | GET | `/api/workouts/history` | Saved workouts for the caller |
 | GET/DELETE | `/api/workouts/{id}` | Read/delete a workout (owner-only) |
-| POST | `/api/workouts/share` | Create a shareable link |
+| POST | `/api/workouts/share` | Create a shareable link (absolute `shareUrl` when `PUBLIC_BASE_URL` is set, relative `/shared/{id}` otherwise) |
 | GET | `/api/workouts/shared/{share_id}` | Public share read |
 | GET/PUT | `/api/users/profile` | Profile incl. server-computed `usage` |
 | POST | `/api/training-plan/generate` | Generate + store a training plan skeleton (rate-limited, 1 active plan for free tier) |
