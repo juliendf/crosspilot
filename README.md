@@ -214,7 +214,7 @@ Terminate TLS with certbot or your usual setup. Once HTTPS is active, auth cooki
 
 ## Local Development
 
-Prerequisites: Python 3.11+, Node.js 18+, Docker.
+Prerequisites: Python 3.11+, Node.js 24 LTS+, Docker.
 
 The dev stack loads **`backend/.env`** (not the root `.env`): `docker-compose.dev.yml` sets `ENVIRONMENT=development` and a SQLite `DATABASE_URL` inline, and reads optional overrides from `./backend/.env` (for example `GEMINI_API_KEY`). The root `.env` (copied from `.env.example`) is for the self-hosted `docker-compose.yml` stack, which loads it via `env_file`.
 
