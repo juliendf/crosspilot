@@ -132,6 +132,7 @@ class Settings(BaseModel):
 
     # --- Access gating ---
     allow_registration: bool = True
+    allow_insecure_single_user: bool = False
     require_invite_code: bool = False
     invite_code: str = ""
     beta_code: str = ""
@@ -189,6 +190,7 @@ class Settings(BaseModel):
             database_url=os.getenv("DATABASE_URL", "sqlite:////data/crosspilot.db"),
             secret_key=os.getenv("SECRET_KEY", ""),
             auth_mode=_get_choice("AUTH_MODE", "local", ("local", "none")),
+            allow_insecure_single_user=_get_bool("ALLOW_INSECURE_SINGLE_USER", False),
             allow_registration=_get_bool("ALLOW_REGISTRATION", True),
             require_invite_code=_get_bool("REQUIRE_INVITE_CODE", False),
             invite_code=os.getenv("INVITE_CODE", ""),
@@ -290,30 +292,68 @@ class Settings(BaseModel):
 
         Raises:
             RuntimeError: In production with AUTH_MODE=local when SECRET_KEY is
-                missing or shorter than 32 characters. In development (and
+                missing or shorter than 32 characters. Also in production with
+                AUTH_MODE=none unless ALLOW_INSECURE_SINGLE_USER=true was set
+                explicitly (an unauthenticated admin API must never be exposed
+                to production traffic by accident). In development (and
                 therefore in pytest, which runs with ENVIRONMENT=development) a
                 deterministic fallback key is applied with a warning instead so
                 local runs and the test suite keep working.
         """
         secret_ok = bool(self.secret_key) and len(self.secret_key) >= 32
-        if self.auth_mode != "local" or secret_ok:
+        if self.auth_mode == "local" and not secret_ok:
+            if self.environment == "production":
+                logger.error(
+                    "SECRET_KEY must be set to at least 32 characters in production "
+                    'when AUTH_MODE=local. Generate one with: python -c '
+                    '"import secrets; print(secrets.token_urlsafe(48))"'
+                )
+                raise RuntimeError(
+                    "Invalid configuration: SECRET_KEY is required (>= 32 chars) in "
+                    "production when AUTH_MODE=local."
+                )
+
+            self.secret_key = _DEV_FALLBACK_SECRET_KEY
+            logger.warning(
+                "SECRET_KEY is missing or too short; using a deterministic "
+                "development-only fallback. Never use this in production."
+            )
+
+        # AUTH_MODE=none guardrails (issue #30): an unauthenticated admin API
+        # requires an explicit operator opt-in and is refused in production
+        # without it. Do not try to infer network exposure here — make the
+        # operator acknowledge it with ALLOW_INSECURE_SINGLE_USER=true.
+        if self.auth_mode != "none":
             return
 
-        if self.environment == "production":
-            logger.error(
-                "SECRET_KEY must be set to at least 32 characters in production "
-                'when AUTH_MODE=local. Generate one with: python -c '
-                '"import secrets; print(secrets.token_urlsafe(48))"'
+        if not self.allow_insecure_single_user:
+            if self.environment == "production":
+                logger.error(
+                    "AUTH_MODE=none authenticates every request as a single "
+                    "admin user without any credentials. Refusing to start in "
+                    "production without ALLOW_INSECURE_SINGLE_USER=true. For a "
+                    "trusted homelab LAN, set ALLOW_INSECURE_SINGLE_USER=true "
+                    "and bind the published port to 127.0.0.1 (see "
+                    "docker-compose.homelab.yml); otherwise use AUTH_MODE=local."
+                )
+                raise RuntimeError(
+                    "Invalid configuration: AUTH_MODE=none requires "
+                    "ALLOW_INSECURE_SINGLE_USER=true in production (or switch "
+                    "to AUTH_MODE=local)."
+                )
+            logger.warning(
+                "AUTH_MODE=none without ALLOW_INSECURE_SINGLE_USER=true: "
+                "allowed in development only; this configuration is rejected "
+                "at startup in production."
             )
-            raise RuntimeError(
-                "Invalid configuration: SECRET_KEY is required (>= 32 chars) in "
-                "production when AUTH_MODE=local."
-            )
+            return
 
-        self.secret_key = _DEV_FALLBACK_SECRET_KEY
         logger.warning(
-            "SECRET_KEY is missing or too short; using a deterministic "
-            "development-only fallback. Never use this in production."
+            "AUTH_MODE=none (ALLOW_INSECURE_SINGLE_USER=true): every request "
+            "is authenticated as the single admin user WITHOUT credentials. "
+            "Bind the published port to 127.0.0.1 (see "
+            "docker-compose.homelab.yml) and never expose this deployment to "
+            "the internet."
         )
 
 

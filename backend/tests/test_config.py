@@ -11,6 +11,7 @@ Covers (spec Phase 0, Section 3.2):
     - validate_startup() production guard + development/pytest fallback.
 """
 
+import logging
 import os
 from contextlib import contextmanager
 
@@ -31,6 +32,7 @@ CONFIG_ENV_KEYS = [
     "DATABASE_URL",
     "SECRET_KEY",
     "AUTH_MODE",
+    "ALLOW_INSECURE_SINGLE_USER",
     "ALLOW_REGISTRATION",
     "REQUIRE_INVITE_CODE",
     "INVITE_CODE",
@@ -246,10 +248,45 @@ class TestValidateStartup:
             second = get_settings()
             assert second.secret_key == first.secret_key  # deterministic
 
-    def test_auth_mode_none_never_raises(self):
-        """AUTH_MODE=none does not require a SECRET_KEY, even in production."""
-        settings = fresh_settings(ENVIRONMENT="production", AUTH_MODE="none")
-        settings.validate_startup()
+    def test_production_auth_mode_none_without_opt_in_raises(self, caplog):
+        """Production + AUTH_MODE=none without the explicit opt-in is refused."""
+        with configure_env(ENVIRONMENT="production", AUTH_MODE="none"):
+            settings = Settings.from_env()
+            with pytest.raises(RuntimeError):
+                settings.validate_startup()
+        assert any(
+            "ALLOW_INSECURE_SINGLE_USER" in record.message
+            and record.levelno >= logging.WARNING
+            for record in caplog.records
+        )
+
+    def test_production_auth_mode_none_with_opt_in_passes_and_warns(self, caplog):
+        """The explicit ALLOW_INSECURE_SINGLE_USER=true opt-in allows startup."""
+        with configure_env(
+            ENVIRONMENT="production",
+            AUTH_MODE="none",
+            ALLOW_INSECURE_SINGLE_USER="true",
+        ):
+            settings = Settings.from_env()
+            settings.validate_startup()
+        assert settings.allow_insecure_single_user is True
+        warnings = [
+            record
+            for record in caplog.records
+            if record.levelno >= logging.WARNING and "AUTH_MODE=none" in record.message
+        ]
+        assert warnings, "a prominent startup warning must be logged"
+
+    def test_development_auth_mode_none_without_opt_in_warns(self, caplog):
+        """Development stays permissive but logs a nudge toward the opt-in."""
+        with configure_env(ENVIRONMENT="development", AUTH_MODE="none"):
+            settings = Settings.from_env()
+            settings.validate_startup()
+        assert any(
+            "ALLOW_INSECURE_SINGLE_USER" in record.message
+            and record.levelno == logging.WARNING
+            for record in caplog.records
+        )
 
 
 class TestPublicConfigEndpoint:
@@ -278,6 +315,7 @@ class TestPublicConfigEndpoint:
         assert set(data.keys()) == {
             "authMode",
             "allowRegistration",
+            "insecureSingleUser",
             "requireInviteCode",
             "enableRateLimits",
             "showLandingPage",
@@ -304,6 +342,20 @@ class TestPublicConfigEndpoint:
         data = response.json()
         assert data["enableRateLimits"] is True
         assert data["showLandingPage"] is True
+
+    async def test_get_config_insecure_single_user(self, client):
+        """AUTH_MODE=none (opted in) is exposed as insecureSingleUser=true."""
+        with configure_env(
+            AUTH_MODE="none",
+            ALLOW_INSECURE_SINGLE_USER="true",
+        ):
+            response = await client.get("/api/config")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["authMode"] == "none"
+        assert data["insecureSingleUser"] is True
+        assert data["needsSetup"] is False
 
     async def test_get_config_never_exposes_secrets(self, client):
         """Secret values are absent from keys and body, even when set."""

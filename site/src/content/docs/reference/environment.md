@@ -25,6 +25,7 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | Variable | Default | Description |
 |---|---|---|
 | `AUTH_MODE` | `local` | `local` = email/password accounts with JWT + refresh cookie. `none` = no login at all (single-user homelab; do not expose to the internet). |
+| `ALLOW_INSECURE_SINGLE_USER` | `false` | Explicit opt-in required for `AUTH_MODE=none`: startup is refused in production without it (`AUTH_MODE=none` authenticates every request as a single admin user without credentials). Pair it with the loopback-only `docker-compose.homelab.yml`. |
 | `ALLOW_REGISTRATION` | `true` | Allow new sign-ups. |
 | `REQUIRE_INVITE_CODE` | `false` | Require an invite code at registration. |
 | `INVITE_CODE` | *(none)* | The invite code checked when `REQUIRE_INVITE_CODE=true`. Legacy `BETA_CODE` is still accepted as a fallback. |

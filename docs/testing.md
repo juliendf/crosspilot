@@ -10,7 +10,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 |--------|-------|
 | Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
 | Test files | 32 |
-| Total tests | 907 |
+| Total tests | 910 |
 | Runtime | ~9s |
 | Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
 | Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |
@@ -29,7 +29,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | `test_auth.py` | 17 | Auth middleware: JWT validation (invalid/expired), `AUTH_MODE=none`, public endpoints |
 | `test_authorization_audit.py` | 65 | Cross-route ownership/authorization invariants (owner-only reads, admin gating, token-version revocation) |
 | `test_chat.py` | 10 | Chat SSE streaming, context validation, history passthrough, coach failure handling |
-| `test_config.py` | 16 | `config.py` Settings parsing: env coercion, defaults, startup validation |
+| `test_config.py` | 19 | `config.py` Settings parsing: env coercion, defaults, startup validation |
 | `test_cost_guardrails.py` | 25 | Prompt/input size caps and truncation guardrails |
 | `test_fallback_workout_service.py` | 5 | Deterministic fallback generator when the AI is unavailable |
 | `test_feedback.py` | 15 | Feedback submission (validation, context capture), admin list, admin delete |
@@ -472,7 +472,7 @@ backend/
     test_auth_routes.py   # /api/auth/* route tests (53)
     test_authorization_audit.py # Cross-route authorization invariants (65)
     test_chat.py          # Chat SSE streaming tests (10)
-    test_config.py        # Settings/config parsing tests (16)
+    test_config.py        # Settings/config parsing tests (19)
     test_cost_guardrails.py # Prompt-size guardrail tests (25)
     test_fallback_workout_service.py # Fallback generator tests (5)
     test_feedback.py      # Feedback submission and admin management tests (15)

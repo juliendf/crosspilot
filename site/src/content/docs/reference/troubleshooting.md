@@ -63,6 +63,24 @@ docker compose up -d
 
 Only `ENVIRONMENT=development` may run without it (a fallback key is applied with a warning). Never run a public instance in `development` mode for this reason.
 
+## The container refuses to start: AUTH_MODE=none
+
+**Symptom:** the app exits with `Invalid configuration: AUTH_MODE=none requires ALLOW_INSECURE_SINGLE_USER=true in production (or switch to AUTH_MODE=local).`
+
+**Cause:** `AUTH_MODE=none` authenticates every request as a single admin user without credentials, so production startup requires an explicit acknowledgement.
+
+**Fix:** either go back to real accounts (`AUTH_MODE=local` + `SECRET_KEY`), or, for a loopback-only homelab, opt in and bind the port to `127.0.0.1`:
+
+```bash
+# .env
+AUTH_MODE=none
+ALLOW_INSECURE_SINGLE_USER=true
+
+docker compose -f docker-compose.homelab.yml up -d
+```
+
+See [Authentication & security](/self-hosting/auth-and-security/) and [Docker](/self-hosting/docker/#single-user-homelab-mode-loopback-only).
+
 ## Generated workouts ignore my instructions / are low quality
 
 - Check the model: tiny local models struggle with structured output. Try a mid-size instruct model.
@@ -92,7 +110,7 @@ The container still listens on 8000 internally; only the published port changes.
 
 **Which AI providers work?** Gemini and any OpenAI-compatible endpoint: OpenAI, OpenRouter, Ollama, LM Studio, vLLM.
 
-**Can I run it without login?** Yes — `AUTH_MODE=none` is the single-user homelab mode. Do not expose it to the internet.
+**Can I run it without login?** Yes — `AUTH_MODE=none` is the single-user homelab mode. It requires `ALLOW_INSECURE_SINGLE_USER=true` (the container refuses to start in production without it) and the loopback-only `docker-compose.homelab.yml`. Do not expose it to the internet.
 
 **How do I reset a forgotten admin password?** `docker exec crosspilot python -m cli reset-password <email>` — see [Authentication & security](/self-hosting/auth-and-security/).
 
