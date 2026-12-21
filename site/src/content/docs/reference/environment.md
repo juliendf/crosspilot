@@ -65,6 +65,8 @@ Boolean variables accept `1/true/yes/on` and `0/false/no/off`. Copy `.env.exampl
 | `AI_SUPPORTS_TOOLS` | `auto` | `auto`, `true` or `false`. Controls tool calling (Coach H workout updates). Force `false` for endpoints without tool support. |
 | `CUSTOM_KNOWLEDGE_PATH` | `/data/custom_knowledge.md` | Optional markdown file (inside the persisted `/data` volume) appended to the AI system context. |
 
+Precedence: an explicitly set AI variable above wins over AI settings saved in the admin dashboard; the stored admin settings only apply to fields the environment does not set. See [AI providers](/self-hosting/ai-providers/#precedence-env-vs-admin-settings).
+
 ## Serving (advanced)
 
 | Variable | Default | Description |

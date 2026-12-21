@@ -55,7 +55,22 @@ Two variables tell CrossPilot what your endpoint can do:
 
 ## Admin AI UI
 
-When `ALLOW_UI_AI_CONFIG=true` (the default), admins can manage provider settings from the **Admin Dashboard** instead of env vars: the settings are stored in the database (encrypted at rest) and override the environment. Test any configuration from the dashboard with the **Test Connection** button.
+When `ALLOW_UI_AI_CONFIG=true` (the default), admins can manage provider settings from the **Admin Dashboard** instead of env vars: the settings are stored in the database (encrypted at rest) and apply to every field the environment does not set explicitly. Test any configuration from the dashboard with the **Test Connection** button.
+
+### Precedence: `.env` vs admin settings
+
+Per field, the effective configuration is resolved as:
+
+1. **Explicitly set AI env vars** (`GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_TIMEOUT_SECONDS`, `AI_SUPPORTS_JSON_MODE`/`AI_SUPPORTS_TOOLS` set to `true`/`false`) — they win, even over settings saved earlier in the admin dashboard. Changing `.env` and restarting the container therefore always takes effect.
+2. **Admin-dashboard / setup-wizard settings** (the `app_settings` `ai_config` row) — for fields the env does not set explicitly.
+3. **Env defaults** (e.g. the default Gemini model id).
+
+Consequences to remember:
+
+- Put `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env` before the first start and the provider is preconfigured — no admin-dashboard step needed.
+- An env-provided key also wins over an admin "clear key" action; to run keyless, unset the variable in `.env`.
+- Generic `AI_API_KEY`/`AI_MODEL` never leak across providers: if a stored admin row switches the provider while `AI_PROVIDER` is unset, only the selected provider's own env vars (`GEMINI_API_KEY`/`GEMINI_MODEL` for Gemini, `OPENAI_API_KEY` for OpenAI-compatible) apply.
+- The admin dashboard shows the effective source (`Environment` vs `Database`).
 
 Set `ALLOW_UI_AI_CONFIG=false` to lock AI settings to environment variables — useful when the database must not hold provider credentials.
 

@@ -23,6 +23,9 @@ from config import (
     get_settings,
     reset_settings_cache,
 )
+from db.models import AppSetting
+from db.session import get_db_session
+from services.ai_settings_service import AI_SETTINGS_KEY
 
 
 # Every env var read by Settings.from_env() — saved/restored around tests so
@@ -423,6 +426,20 @@ class TestPublicConfigEndpoint:
         assert data["authMode"] == "none"
         assert data["insecureSingleUser"] is True
         assert data["needsSetup"] is False
+
+    async def test_get_config_ai_provider_reflects_db_row(self, client):
+        """aiProvider reports the effective provider, not just the env default."""
+        with configure_env():
+            with get_db_session() as session:
+                session.merge(
+                    AppSetting(
+                        key=AI_SETTINGS_KEY,
+                        value_json={"provider": "openai_compatible"},
+                    )
+                )
+            response = await client.get("/api/config")
+            assert response.status_code == 200
+            assert response.json()["aiProvider"] == "openai_compatible"
 
     async def test_get_config_never_exposes_secrets(self, client):
         """Secret values are absent from keys and body, even when set."""
