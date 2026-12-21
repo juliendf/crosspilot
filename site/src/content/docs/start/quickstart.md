@@ -46,9 +46,19 @@ GEMINI_API_KEY=your-gemini-api-key
 
 ## 3. Run it
 
+Pull the published image (default):
+
 ```bash
 docker compose up -d
 ```
+
+…or, if you cloned the repository, build the image locally from the root `Dockerfile` and run that instead — no wait for a fresh GHCR push, works offline, and you run exactly the code you checked out:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+The local image is tagged `crosspilot:local` (set `CROSSPILOT_IMAGE` in `.env` to change it). See [Docker & PostgreSQL](/self-hosting/docker/#pull-vs-build-the-image-locally) for the details.
 
 Then open <http://localhost:8000> and complete the **First-Run Setup Wizard** to create the admin account. The API docs are at <http://localhost:8000/docs>.
 
