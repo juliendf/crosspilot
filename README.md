@@ -60,9 +60,19 @@ GEMINI_API_KEY=your-gemini-api-key
 
 ### 3. Run it
 
+Pull the published image (default):
+
 ```bash
 docker compose up -d
 ```
+
+Or build the image locally from the root `Dockerfile` and run that instead — no wait for a fresh GHCR push, works offline, and you run exactly the code you checked out:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+The local image is tagged `crosspilot:local` (set `CROSSPILOT_IMAGE` in `.env` to change it); building requires the cloned repository. To go back to the pulled image, run plain `docker compose up -d` again (or `docker compose pull && docker compose up -d`).
 
 Then open `http://localhost:8000` and complete the **First-Run Setup Wizard** to create the admin account. API docs are at `http://localhost:8000/docs`.
 
@@ -105,6 +115,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `AUTO_MIGRATE` | `true` | Apply pending Alembic migrations at application start (`run_migrations()`). Set `false` to manage migrations manually. The container image ships `AUTO_MIGRATE=false`: its CMD already runs `alembic upgrade head`, which is the single migration entry point in the container. |
 | `PORT` | `8000` | Port uvicorn binds to inside the container (`${PORT:-8000}`). Keep `8000` unless you also change the `docker-compose.yml` mapping; use `CROSSPILOT_PORT` for the host port. |
 | `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml`. |
+| `CROSSPILOT_IMAGE` | *(compose-only; not read by the app)* | Image used by `docker-compose.yml` / `docker-compose.homelab.yml`. Defaults to `ghcr.io/juliendf/crosspilot:latest`; set to e.g. `crosspilot:local` to run a locally built image (see "Run it" above and [Docker & PostgreSQL](https://crosspilot.dev/self-hosting/docker/#pull-vs-build-the-image-locally)). |
 | `COMMIT_SHA` | *(none)* | Build/commit identifier reported by `GET /health` and `GET /healthz` (`"unknown"` when unset). |
 | `TZ` | `UTC` | Container timezone (affects workout scheduling and week boundaries). |
 

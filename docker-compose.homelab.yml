@@ -12,8 +12,9 @@
 # reach it, switch to AUTH_MODE=local instead of re-binding to 0.0.0.0.
 services:
   crosspilot:
-    image: ghcr.io/juliendf/crosspilot:latest
-    # build: .   # uncomment to build locally from the root Dockerfile
+    image: ${CROSSPILOT_IMAGE:-ghcr.io/juliendf/crosspilot:latest}
+    # Local build: add `-f docker-compose.build.yml` and `--build`
+    # (see README "Build the image locally").
     container_name: crosspilot
     restart: unless-stopped
     ports:

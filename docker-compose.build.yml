@@ -1,0 +1,16 @@
+# Optional override: build the image locally from the root Dockerfile
+# instead of pulling ghcr.io/juliendf/crosspilot:latest.
+#
+# Usage (with the base file loaded first):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# Homelab variant:
+#   docker compose -f docker-compose.homelab.yml -f docker-compose.build.yml up -d --build
+#
+# The image is tagged with CROSSPILOT_IMAGE (default: crosspilot:local) so
+# the base file picks it up; set CROSSPILOT_IMAGE in .env to override.
+services:
+  crosspilot:
+    image: ${CROSSPILOT_IMAGE:-crosspilot:local}
+    build:
+      context: .
+      dockerfile: Dockerfile

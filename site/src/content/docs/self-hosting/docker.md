@@ -12,8 +12,7 @@ The root `Dockerfile` builds one image that runs the FastAPI backend on port 800
 ```yaml
 services:
   crosspilot:
-    image: ghcr.io/juliendf/crosspilot:latest
-    # build: .   # uncomment to build locally from the root Dockerfile
+    image: ${CROSSPILOT_IMAGE:-ghcr.io/juliendf/crosspilot:latest}
     container_name: crosspilot
     restart: unless-stopped
     ports:
@@ -27,6 +26,26 @@ services:
 On start, the container CMD runs `alembic upgrade head` (schema migrations) and then starts uvicorn. The container image sets `AUTO_MIGRATE=false`, so the FastAPI lifespan skips migrations — the CMD is the single migration entry point in the container. The healthcheck polls `/readyz` inside the container.
 
 uvicorn is started with `--proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"`. Loopback proxies are trusted by default; a reverse proxy running as another container (Traefik, Caddy, Nginx) must be added to `FORWARDED_ALLOW_IPS` in `.env` (its IP or the compose network CIDR) so its `X-Forwarded-For`/`X-Forwarded-Proto` headers are honored by the IP-based rate limiting and the HTTPS-aware cookie logic. See [Reverse proxy & HTTPS](/self-hosting/reverse-proxy/#trusted-proxies-forwarded_allow_ips).
+
+## Pull vs build the image locally
+
+By default `docker compose up -d` pulls `ghcr.io/juliendf/crosspilot:latest`. The image name is overridable with `CROSSPILOT_IMAGE` (compose-only variable, not read by the app).
+
+To build and run the image locally from the root `Dockerfile` (no wait for a fresh GHCR push, works offline, and you run exactly the code you checked out), add the build override file and force a build:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+The image is tagged `crosspilot:local` (the `docker-compose.build.yml` default) and picked up by the base file; set `CROSSPILOT_IMAGE=crosspilot:local` in `.env` to pin it for later plain `up -d` runs. Building requires the cloned repository — the downloaded compose files + `.env` alone only support the pull flow.
+
+Homelab variant:
+
+```bash
+docker compose -f docker-compose.homelab.yml -f docker-compose.build.yml up -d --build
+```
+
+To go back to the published image, drop the `-f docker-compose.build.yml` flag (and `unset CROSSPILOT_IMAGE`, or remove it from `.env`) and run `docker compose pull && docker compose up -d`.
 
 ## The `./data` volume
 
@@ -107,6 +126,13 @@ Credentials come from your shell or `.env` — `POSTGRES_PASSWORD` is required, 
 ```bash
 docker compose pull
 docker compose up -d
+```
+
+With a locally built image, upgrade by updating the checkout and rebuilding instead:
+
+```bash
+git pull
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 Migrations run automatically at container start (`alembic upgrade head`, the single migration entry point in the container — the image sets `AUTO_MIGRATE=false` so the app lifespan does not run them again), so upgrading is pull + restart. With the PostgreSQL compose files, pass both `-f` flags again.

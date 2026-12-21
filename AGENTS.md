@@ -162,7 +162,7 @@ make build        # build the dev compose images
 make logs         # tail logs
 ```
 
-Self-hosted single-container layout lives in the root `docker-compose.yml` (+ optional `docker-compose.postgres.yml`); the root `Dockerfile` builds the container that serves both the API and the built frontend static files.
+Self-hosted single-container layout lives in the root `docker-compose.yml` (+ optional `docker-compose.postgres.yml`; `docker-compose.build.yml` adds a local-build override tagging `crosspilot:local`, selectable via `CROSSPILOT_IMAGE`); the root `Dockerfile` builds the container that serves both the API and the built frontend static files.
 
 ### Backend (FastAPI + Python)
 ```bash
