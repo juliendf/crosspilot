@@ -113,8 +113,17 @@ class TestEffectiveConfigAsync:
 
 
 class TestAdminSaveInvalidation:
+    @pytest.fixture(autouse=True)
+    def _no_explicit_ai_env(self, monkeypatch):
+        # No explicit AI env vars: DB-saved settings must be effective.
+        for name in ("GEMINI_API_KEY", "AI_API_KEY", "GEMINI_MODEL", "AI_MODEL"):
+            monkeypatch.delenv(name, raising=False)
+        reset_settings_cache()
+        yield
+        reset_settings_cache()
+
     @pytest.mark.asyncio
-    async def test_provider_switch_applies_immediately(self, openai_env):
+    async def test_provider_switch_applies_immediately(self):
         """Rotating provider/API key via the admin save rebuilds the provider
         on the very next request, without waiting for the TTL."""
         save_ai_settings(

@@ -1,10 +1,16 @@
 """DB-backed runtime AI settings (Phase 4).
 
-Resolution order (``get_effective_ai_config()``):
+Resolution order (``get_effective_ai_config()``), per field:
 
-1. ``app_settings["ai_config"]`` row — used when present AND
+1. Explicitly set AI env vars (``AI_PROVIDER``, ``GEMINI_API_KEY`` /
+   ``AI_API_KEY``, ``GEMINI_MODEL`` / ``AI_MODEL``, ``AI_BASE_URL``,
+   ``AI_TIMEOUT_SECONDS``, tri-state flags) — an env-driven deployment
+   (``.env`` next to the compose file) keeps working even when the admin
+   dashboard or the setup wizard saved settings earlier.
+2. ``app_settings["ai_config"]`` row (admin dashboard / setup wizard) —
+   used for fields the env does not set explicitly, and only when
    ``ALLOW_UI_AI_CONFIG`` is enabled (self-hosted default).
-2. Environment defaults (:class:`config.Settings`).
+3. Environment defaults (:class:`config.Settings`).
 
 The stored API key is encrypted at rest with a deterministic Fernet key
 derived from ``AI_ENCRYPTION_KEY`` when set, falling back explicitly to
@@ -20,6 +26,7 @@ import asyncio
 import base64
 import hashlib
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -220,11 +227,34 @@ def _db_field(value: Any) -> bool:
     return True
 
 
-def get_effective_ai_config() -> AiConfig:
-    """Resolve the active AI configuration (DB override over env defaults).
+def _env_explicit(*names: str) -> bool:
+    """Whether any of the given env vars is set to a non-empty value.
+
+    Used to implement the env-over-DB precedence: an operator who sets an AI
+    variable in ``.env`` (next to the compose file) gets exactly that value,
+    while unset variables keep falling back to the admin-stored settings.
+
+    Args:
+        names: Environment variable names to check.
 
     Returns:
-        AiConfig with ``source`` set to ``"database"`` or ``"env"``.
+        ``True`` when at least one variable is set to a non-blank value.
+    """
+    return any((os.getenv(name) or "").strip() for name in names)
+
+
+def get_effective_ai_config() -> AiConfig:
+    """Resolve the active AI configuration.
+
+    Precedence, field by field (highest first): an explicitly set AI env var
+    beats the stored ``ai_config`` row, which beats the env defaults. A
+    stored row therefore never shadows an operator-managed ``.env`` key or
+    model, while a UI-only deployment (no AI env vars set) keeps the
+    admin-dashboard behavior of previous releases.
+
+    Returns:
+        AiConfig with ``source`` set to ``"database"`` or ``"env"``
+        (``"database"`` when at least one stored field was applied).
     """
     settings = get_settings()
     config = _env_ai_config()
@@ -235,47 +265,100 @@ def get_effective_ai_config() -> AiConfig:
     if not stored:
         return config
 
-    if _db_field(stored.get("provider")) and stored["provider"] in ("gemini", "openai_compatible"):
-        config.provider = stored["provider"]
+    applied_db = False
+
+    # Provider: an explicit AI_PROVIDER env var wins; otherwise the stored
+    # row may switch the provider.
+    stored_provider = stored.get("provider")
+    if (
+        not _env_explicit("AI_PROVIDER")
+        and _db_field(stored_provider)
+        and stored_provider in ("gemini", "openai_compatible")
+    ):
+        config.provider = stored_provider
+        applied_db = True
 
     # Provider switch changes which env fallbacks apply for key/model, so
     # recompute env fallbacks against the (possibly DB-overridden) provider.
-    if config.provider != settings.ai_provider:
+    # Provider-specific names only: a generic AI_API_KEY / AI_MODEL never
+    # crosses providers (that would leak a Gemini key to a third-party
+    # OpenAI-compatible endpoint, or vice versa).
+    switched = config.provider != settings.ai_provider
+    if switched:
         env_for_provider = _env_ai_config_for_provider(config.provider)
         config.model = env_for_provider.model
         config.api_key = env_for_provider.api_key
 
-    if _db_field(stored.get("baseUrl")):
+    if config.provider == "gemini":
+        env_key = settings.gemini_api_key if switched else (settings.ai_api_key or settings.gemini_api_key)
+        env_model = settings.gemini_model if switched else (settings.ai_model or settings.gemini_model)
+        key_env_names: tuple[str, ...] = ("GEMINI_API_KEY",) if switched else ("AI_API_KEY", "GEMINI_API_KEY")
+        model_env_names: tuple[str, ...] = ("GEMINI_MODEL",) if switched else ("AI_MODEL", "GEMINI_MODEL")
+    else:
+        env_key = settings.openai_api_key if switched else (settings.ai_api_key or settings.openai_api_key)
+        env_model = "" if switched else settings.ai_model
+        key_env_names = ("OPENAI_API_KEY",) if switched else ("AI_API_KEY", "OPENAI_API_KEY")
+        model_env_names = () if switched else ("AI_MODEL",)
+
+    # --- Base URL: explicit env wins, else the stored row. ---
+    if _env_explicit("AI_BASE_URL"):
+        config.base_url = settings.ai_base_url
+    elif _db_field(stored.get("baseUrl")):
         config.base_url = stored["baseUrl"].strip()
-    if _db_field(stored.get("model")):
+        applied_db = True
+
+    # --- Model: explicit env wins, else the stored row. ---
+    if _env_explicit(*model_env_names):
+        config.model = env_model
+    elif _db_field(stored.get("model")):
         config.model = stored["model"].strip()
-    if _db_field(stored.get("timeoutSeconds")):
+        applied_db = True
+
+    # --- API key: explicit env wins (also over an explicit admin "clear
+    # key" — to run keyless, unset the env var), else the stored row.
+    if _env_explicit(*key_env_names):
+        config.api_key = env_key
+    else:
+        encrypted = stored.get("api_key_encrypted")
+        if isinstance(encrypted, str) and encrypted:
+            decrypted = decrypt_api_key(encrypted)
+            if decrypted:
+                config.api_key = decrypted
+                applied_db = True
+
+        # An explicit admin "clear key" removes any stored key so a
+        # blank-key setup does not silently fall back to it.
+        if stored.get("api_key_cleared"):
+            config.api_key = ""
+            applied_db = True
+
+    # --- Timeout: explicit env wins, else the stored row. ---
+    if _env_explicit("AI_TIMEOUT_SECONDS"):
+        config.timeout_seconds = settings.ai_timeout_seconds
+    elif _db_field(stored.get("timeoutSeconds")):
         try:
             timeout = float(stored["timeoutSeconds"])
             if timeout > 0:
                 config.timeout_seconds = timeout
+                applied_db = True
         except (TypeError, ValueError):
             logger.warning("Ignoring invalid stored timeoutSeconds: %r", stored.get("timeoutSeconds"))
-    for flag_name in ("supportsJsonMode", "supportsTools"):
-        value = stored.get(flag_name)
-        if value in ("auto", "true", "false"):
-            if flag_name == "supportsJsonMode":
-                config.supports_json_mode = value
-            else:
-                config.supports_tools = value
 
-    encrypted = stored.get("api_key_encrypted")
-    if isinstance(encrypted, str) and encrypted:
-        decrypted = decrypt_api_key(encrypted)
-        if decrypted:
-            config.api_key = decrypted
+    # --- Tri-state flags: a hard env value (true/false) wins; "auto" is
+    # "not set" and keeps falling back to the stored row.
+    for flag_name, env_value, attr_name in (
+        ("supportsJsonMode", settings.ai_supports_json_mode, "supports_json_mode"),
+        ("supportsTools", settings.ai_supports_tools, "supports_tools"),
+    ):
+        if env_value in ("true", "false"):
+            setattr(config, attr_name, env_value)
+        else:
+            value = stored.get(flag_name)
+            if value in ("auto", "true", "false"):
+                setattr(config, attr_name, value)
+                applied_db = True
 
-    # An explicit "clear key" always wins over any env key: the operator
-    # asked for a blank-key setup and must not silently fall back.
-    if stored.get("api_key_cleared"):
-        config.api_key = ""
-
-    config.source = "database"
+    config.source = "database" if applied_db else "env"
     return config
 
 

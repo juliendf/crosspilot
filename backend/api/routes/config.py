@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 from config import APP_VERSION, get_settings
 from db.session import get_db_session
+from services.ai_settings_service import get_effective_ai_config
 
 router = APIRouter(tags=["config"])
 
@@ -77,6 +78,11 @@ async def get_public_config() -> PublicConfigResponse:
         showLandingPage=settings.show_landing_page,
         allowUiAiConfig=settings.allow_ui_ai_config,
         needsSetup=needs_setup,
-        aiProvider=settings.ai_provider,
+        # Effective provider (env > stored admin row), not the raw env
+        # default, so the frontend never disagrees with what the AI layer
+        # actually uses.
+        aiProvider=await asyncio.to_thread(
+            lambda: get_effective_ai_config().provider
+        ),
         version=APP_VERSION,
     )

@@ -49,6 +49,7 @@ SECRET_KEY=$(openssl rand -hex 32)
 
 # Option A — Gemini
 GEMINI_API_KEY=your-gemini-api-key
+#GEMINI_MODEL=gemini-3.5-flash-lite   # optional model override
 
 # Option B — OpenAI-compatible (OpenAI, OpenRouter, Ollama, ...)
 #AI_PROVIDER=openai_compatible
@@ -152,6 +153,8 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `AI_SUPPORTS_JSON_MODE` | `auto` | `auto`, `true` or `false`. Force `false` for endpoints that do not support structured/JSON output. |
 | `AI_SUPPORTS_TOOLS` | `auto` | `auto`, `true` or `false`. Controls tool calling (Coach H workout updates). Force `false` for endpoints without tool support. |
 | `CUSTOM_KNOWLEDGE_PATH` | `/data/custom_knowledge.md` | Optional markdown file (inside the persisted `/data` volume) appended to the AI system context — add your own training templates, constraints or preferences. |
+
+Precedence: an explicitly set AI variable above wins over AI settings saved in the admin dashboard / setup wizard; the stored settings only apply to fields the environment does not set. So putting `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env` preconfigures the provider with no admin step, and editing `.env` + restarting the container always takes effect. See [AI providers](https://crosspilot.dev/self-hosting/ai-providers/#precedence-env-vs-admin-settings).
 
 ### Serving (advanced)
 

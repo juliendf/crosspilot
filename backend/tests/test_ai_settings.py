@@ -241,7 +241,9 @@ class TestEffectiveConfig:
         assert config.api_key == "sk-env"
         assert config.model == "llama3.1"
 
-    def test_db_overrides_env(self, openai_env):
+    def test_explicit_env_wins_over_db(self, openai_env):
+        # Env-driven deployment (.env): explicitly set AI_* vars shadow a
+        # previously saved admin row.
         _put_row(
             {
                 "provider": "openai_compatible",
@@ -254,13 +256,82 @@ class TestEffectiveConfig:
             }
         )
         config = get_effective_ai_config()
-        assert config.source == "database"
-        assert config.base_url == "https://openrouter.ai/api/v1"
-        assert config.model == "mistral-large"
-        assert config.api_key == "sk-db"
+        assert config.provider == "openai_compatible"
+        assert config.base_url == "http://localhost:11434/v1"
+        assert config.model == "llama3.1"
+        assert config.api_key == "sk-env"
+        # Fields with no explicit env var still come from the stored row.
         assert config.timeout_seconds == 90.0
         assert config.supports_json_mode == "false"
         assert config.supports_tools == "true"
+        assert config.source == "database"
+
+    def test_db_overrides_env_when_env_unset(self, monkeypatch):
+        # Without explicit AI env vars the stored admin row keeps winning.
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            _put_row(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-custom",
+                    "timeoutSeconds": 90.0,
+                    "supportsJsonMode": "false",
+                    "supportsTools": "true",
+                    "api_key_encrypted": encrypt_api_key("sk-db"),
+                }
+            )
+            config = get_effective_ai_config()
+            assert config.source == "database"
+            assert config.provider == "gemini"
+            assert config.model == "gemini-custom"
+            assert config.api_key == "sk-db"
+            assert config.timeout_seconds == 90.0
+            assert config.supports_json_mode == "false"
+            assert config.supports_tools == "true"
+        finally:
+            reset_settings_cache()
+
+    def test_env_gemini_key_wins_over_cleared_flag(self, monkeypatch):
+        # An explicit .env key also beats a stored admin "clear key": to run
+        # keyless, unset the env var.
+        monkeypatch.delenv("AI_API_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            _put_row(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-custom",
+                    "api_key_cleared": True,
+                    "api_key_encrypted": encrypt_api_key("sk-db"),
+                }
+            )
+            # conftest sets GEMINI_API_KEY=test-key.
+            config = get_effective_ai_config()
+            assert config.api_key == "test-key"
+            assert config.model == "gemini-custom"
+            assert config.source == "database"
+        finally:
+            reset_settings_cache()
+
+    def test_env_key_not_leaked_across_provider_switch(self, monkeypatch):
+        # A Gemini .env key must not leak to a stored openai_compatible row.
+        monkeypatch.delenv("AI_API_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            _put_row(
+                {
+                    "provider": "openai_compatible",
+                    "baseUrl": "https://api.openai.com/v1",
+                    "model": "gpt-4o-mini",
+                }
+            )
+            config = get_effective_ai_config()
+            assert config.provider == "openai_compatible"
+            assert config.api_key == ""  # GEMINI_API_KEY never crosses providers
+            assert config.model == "gpt-4o-mini"
+        finally:
+            reset_settings_cache()
 
     def test_db_ignored_when_ui_config_disabled(self, ui_ai_config_disabled):
         _put_row({"provider": "openai_compatible", "baseUrl": "https://x/v1", "model": "m"})
@@ -413,7 +484,7 @@ class TestSettingsView:
         assert view["hasApiKey"] is True  # conftest test GEMINI_API_KEY
         assert view["provider"] == "gemini"
 
-    def test_view_masking_never_leaks_key(self, openai_env):
+    def test_view_masking_never_leaks_key(self):
         save_ai_settings(OPENAI_PAYLOAD, "admin-1")
         view = get_ai_settings_view()
         assert view["apiKeyPreview"] == "sk-...5678"
@@ -444,7 +515,7 @@ class TestActiveProvider:
         assert provider.api_key == "sk-env"
         assert get_active_ai_provider() is provider
 
-    def test_reset_cache_after_save(self, openai_env):
+    def test_reset_cache_after_save(self):
         provider = get_active_ai_provider()
         save_ai_settings(dict(OPENAI_PAYLOAD, apiKey=None, baseUrl="https://changed/v1"), "a")
         new_provider = get_active_ai_provider()
@@ -1111,10 +1182,10 @@ class TestTrainingPlanRouting:
 
 class TestProviderKeyIsolation:
     def test_db_provider_switch_never_copies_generic_env_key(self, monkeypatch):
-        # Scenario 1: env configured for Gemini (generic AI_API_KEY set); a DB
-        # row switches to openai_compatible. The Gemini AI_API_KEY/AI_MODEL
-        # must NOT leak to the third-party OpenAI-compatible endpoint.
-        monkeypatch.setenv("AI_PROVIDER", "gemini")
+        # Scenario 1: Gemini env values set (no AI_PROVIDER) and a DB row
+        # saved earlier switches to openai_compatible. The Gemini
+        # key/model must NOT leak to the third-party OpenAI-compatible
+        # endpoint, and the generic AI_* vars are not copied across either.
         monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
         monkeypatch.setenv("GEMINI_MODEL", "gemini-env-model")
         monkeypatch.setenv("AI_API_KEY", "generic-key")
@@ -1129,20 +1200,25 @@ class TestProviderKeyIsolation:
         finally:
             reset_settings_cache()
 
-        # Scenario 2: env configured for OpenAI-compatible (generic keys set);
-        # a DB row switches back to Gemini -> only Gemini env values apply.
+        # Scenario 2: an explicit AI_PROVIDER env var beats a stored gemini
+        # row; the operator's own generic AI_* vars apply to the provider the
+        # env explicitly selected.
         monkeypatch.setenv("AI_PROVIDER", "openai_compatible")
         monkeypatch.setenv("AI_BASE_URL", "https://api.openai.com/v1")
-        monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
         monkeypatch.setenv("AI_API_KEY", "generic-key")
         monkeypatch.setenv("AI_MODEL", "generic-model")
         reset_settings_cache()
         try:
-            _put_row({"provider": "gemini"})
+            _put_row(
+                {
+                    "provider": "gemini",
+                    "api_key_encrypted": encrypt_api_key("gem-db-key"),
+                }
+            )
             config = get_effective_ai_config()
-            assert config.provider == "gemini"
-            assert config.api_key == "gem-key"  # provider-specific fallback
-            assert config.model == "gemini-env-model"
+            assert config.provider == "openai_compatible"
+            assert config.api_key == "generic-key"
+            assert config.model == "generic-model"
         finally:
             for name in (
                 "AI_PROVIDER", "GEMINI_API_KEY", "GEMINI_MODEL", "AI_BASE_URL",
@@ -1151,49 +1227,76 @@ class TestProviderKeyIsolation:
                 monkeypatch.delenv(name, raising=False)
             reset_settings_cache()
 
-    def test_clear_api_key_overrides_env_key(self):
-        save_ai_settings(
-            {
-                "provider": "gemini",
-                "model": "gemini-3.5-flash-lite",
-                "apiKey": "db-key",
-                "timeoutSeconds": 30.0,
-                "supportsJsonMode": "auto",
-                "supportsTools": "auto",
-            },
-            "admin-1",
-        )
-        assert get_effective_ai_config().api_key == "db-key"
-        save_ai_settings(
-            {
-                "provider": "gemini",
-                "model": "gemini-3.5-flash-lite",
-                "clearApiKey": True,
-                "timeoutSeconds": 30.0,
-                "supportsJsonMode": "auto",
-                "supportsTools": "auto",
-            },
-            "admin-1",
-        )
-        # Env still has GEMINI_API_KEY=test-key, but the explicit clear wins.
-        config = get_effective_ai_config()
-        assert config.api_key == ""
-        view = get_ai_settings_view()
-        assert view["hasApiKey"] is False
-        assert view["apiKeyPreview"] is None
-        # Saving a new key clears the flag again.
-        save_ai_settings(
-            {
-                "provider": "gemini",
-                "model": "gemini-3.5-flash-lite",
-                "apiKey": "new-key",
-                "timeoutSeconds": 30.0,
-                "supportsJsonMode": "auto",
-                "supportsTools": "auto",
-            },
-            "admin-1",
-        )
-        assert get_effective_ai_config().api_key == "new-key"
+    def test_clear_api_key_overrides_env_key(self, monkeypatch):
+        # The admin "clear key" removes the stored key; with no explicit env
+        # key left, the effective setup is keyless (blank-key setup).
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("AI_API_KEY", raising=False)
+        reset_settings_cache()
+        try:
+            save_ai_settings(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-3.5-flash-lite",
+                    "apiKey": "db-key",
+                    "timeoutSeconds": 30.0,
+                    "supportsJsonMode": "auto",
+                    "supportsTools": "auto",
+                },
+                "admin-1",
+            )
+            assert get_effective_ai_config().api_key == "db-key"
+            save_ai_settings(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-3.5-flash-lite",
+                    "clearApiKey": True,
+                    "timeoutSeconds": 30.0,
+                    "supportsJsonMode": "auto",
+                    "supportsTools": "auto",
+                },
+                "admin-1",
+            )
+            config = get_effective_ai_config()
+            assert config.api_key == ""
+            view = get_ai_settings_view()
+            assert view["hasApiKey"] is False
+            assert view["apiKeyPreview"] is None
+        finally:
+            reset_settings_cache()
+
+    def test_env_key_wins_over_stored_and_cleared(self, monkeypatch):
+        # An explicit .env key beats both a stored admin key and a stored
+        # admin "clear key" (to run keyless, unset the env var).
+        monkeypatch.setenv("GEMINI_API_KEY", "env-key")
+        reset_settings_cache()
+        try:
+            save_ai_settings(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-db-model",
+                    "apiKey": "db-key",
+                    "timeoutSeconds": 30.0,
+                    "supportsJsonMode": "auto",
+                    "supportsTools": "auto",
+                },
+                "admin-1",
+            )
+            assert get_effective_ai_config().api_key == "env-key"
+            save_ai_settings(
+                {
+                    "provider": "gemini",
+                    "model": "gemini-db-model",
+                    "clearApiKey": True,
+                    "timeoutSeconds": 30.0,
+                    "supportsJsonMode": "auto",
+                    "supportsTools": "auto",
+                },
+                "admin-1",
+            )
+            assert get_effective_ai_config().api_key == "env-key"
+        finally:
+            reset_settings_cache()
 
     def test_cache_key_hashes_api_key(self):
         from services.ai_settings_service import _provider_cache_key
@@ -1207,7 +1310,7 @@ class TestProviderKeyIsolation:
         assert key_a == key_a2
         assert "key-a" not in str(key_a)
 
-    def test_key_rotation_busts_provider_cache(self, openai_env):
+    def test_key_rotation_busts_provider_cache(self):
         first = get_active_ai_provider()
         save_ai_settings(dict(OPENAI_PAYLOAD, apiKey="sk-rotated"), "admin-1")
         second = get_active_ai_provider()
@@ -1237,11 +1340,16 @@ class TestGeminiServiceDbGeminiRouting:
     }
 
     @pytest.fixture(autouse=True)
-    def _saved_db_gemini(self):
+    def _saved_db_gemini(self, monkeypatch):
+        # No explicit AI env vars: the DB-saved config must be effective.
+        for name in ("GEMINI_API_KEY", "AI_API_KEY", "GEMINI_MODEL", "AI_MODEL"):
+            monkeypatch.delenv(name, raising=False)
+        reset_settings_cache()
         save_ai_settings(dict(self.GEMINI_PAYLOAD), "admin-1")
         reset_active_ai_provider()
         yield
         reset_active_ai_provider()
+        reset_settings_cache()
 
     @pytest.mark.asyncio
     async def test_generate_custom_workout_uses_db_gemini(self):
