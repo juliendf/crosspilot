@@ -1,6 +1,6 @@
 # ── Stage 1: Frontend build ────────────────────────────────────
 # Build static SPA once on the native host platform (output is arch-independent).
-FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-builder
 
 WORKDIR /frontend
 
