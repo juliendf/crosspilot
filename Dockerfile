@@ -26,6 +26,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
 
+# Project version manifest (single source of truth): backend/config.py reads
+# `frontend/package.json` so GET /api/config and OpenAPI report the real version.
+COPY --from=frontend-builder /frontend/package.json /app/frontend/package.json
+
 # Serve the built SPA from FastAPI (static_dir=/app/static in prod image)
 COPY --from=frontend-builder /frontend/dist /app/static
 

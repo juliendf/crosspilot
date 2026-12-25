@@ -25,7 +25,7 @@ make down         # stop
 source venv/bin/activate          # create with: python3 -m venv venv
 cd backend && pip install -r requirements.txt -r requirements-dev.txt
 
-make test                         # full suite (1031 tests, ~24s, offline)
+make test                         # full suite (1076 tests, ~24s, offline)
 make test-v                       # verbose
 make test-cov                     # coverage + HTML report
 ```
@@ -46,6 +46,10 @@ Key design points of the test infrastructure (`backend/tests/conftest.py`):
 - **SSE endpoints always return HTTP 200**; errors appear inside the stream body.
 
 CI enforces a **90% coverage floor** (`--cov-fail-under=90`) on PRs to `main`. Every new backend module needs at least one success test, one edge case and one failure test. See `docs/testing.md` in the repository for the full guide.
+
+## Versioning and releases
+
+`frontend/package.json` `version` is the single source of truth (SemVer `0.x` until 1.0) and `docs/CHANGELOG.md` follows Keep a Changelog with dated sections. A backend test (`tests/test_release_versions.py`) fails when the newest changelog section, `APP_VERSION` and the package manifest disagree. Release-worthy changes bump `frontend/package.json` and add a dated changelog section in the same PR; pushing the matching `vX.Y.Z` tag then runs `.github/workflows/release.yml`, which re-checks the version, runs the tests and the frontend build, renders the notes from the changelog and creates a draft GitHub Release to review and publish.
 
 ## Frontend
 

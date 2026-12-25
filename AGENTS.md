@@ -117,6 +117,7 @@ Documentation is part of the change, not a follow-up. **Every PR that changes be
 | CLI commands, Dockerfiles, compose files, migrations | `AGENTS.md`, `site/src/content/docs/self-hosting/docker.md`, `README.md` |
 | Presets, user-facing features, AI providers | `README.md`, `site/src/content/docs/start/why.md`, `site/src/content/docs/start/first-workout.md`, `site/src/content/docs/self-hosting/ai-providers.md` |
 | Test fixtures, test counts, runner setup | `docs/testing.md`, `AGENTS.md`, `site/src/content/docs/architecture/development.md` |
+| Version, `docs/CHANGELOG.md`, release or Docker publish workflows | `frontend/package.json`, `docs/CHANGELOG.md`, `AGENTS.md`, `README.md` |
 
 Before opening a PR, if any `site/` file was touched, run the docs build and link check locally — both must pass:
 
@@ -170,7 +171,7 @@ source venv/bin/activate                                                  # alwa
 cd backend && pip install -r requirements.txt -r requirements-dev.txt     # sync runtime + test deps
 cd backend && uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
-# Tests (1031 tests, 90% coverage floor enforced in CI, ~24s)
+# Tests (1076 tests, 90% coverage floor enforced in CI, ~24s)
 make test                                         # full suite
 make test-v                                       # verbose
 make test-cov                                     # with coverage + HTML report
@@ -192,7 +193,13 @@ cd frontend && npm run lint               # eslint --max-warnings 0
 ```
 
 ### CI
-GitHub Actions (`.github/workflows/backend-tests.yml`) runs pytest with coverage on PRs/pushes to `main` with a 90% coverage floor (`--cov-fail-under=90`); its `frontend` job runs `npm run lint` + `npm run build`. `docker-publish.yml` publishes the container image to `ghcr.io/juliendf/crosspilot`.
+GitHub Actions (`.github/workflows/backend-tests.yml`) runs pytest with coverage on PRs/pushes to `main` with a 90% coverage floor (`--cov-fail-under=90`); its `frontend` job runs `npm run lint` + `npm run build`. `docker-publish.yml` publishes the container image to `ghcr.io/juliendf/crosspilot`; a `test` job runs the same backend suite and frontend lint/build first, and `build-and-push` depends on it, so `latest` is never pushed without tests (tag builds also verify the tag matches the project version). `release.yml` is the tag-driven release: pushing `vX.Y.Z` checks the tag against `frontend/package.json`, runs the tests and frontend build, renders the release notes from the matching `docs/CHANGELOG.md` section with `scripts/release-notes.mjs`, and creates a **draft** GitHub Release (a human publishes it).
+
+## Versioning and releases
+
+- `frontend/package.json` `version` is the single source of truth (SemVer, `0.x` until 1.0). `docs/CHANGELOG.md` follows Keep a Changelog (dated sections, English).
+- `backend/config.py` reads `APP_VERSION` from `frontend/package.json` (the Docker image copies the manifest to `/app/frontend/package.json`); `GET /api/config`, the OpenAPI schema and the docs site fall back to it.
+- `backend/tests/test_release_versions.py` enforces the match between `frontend/package.json`, the newest CHANGELOG section, `APP_VERSION` and the FastAPI app version, and that the release/docker workflows stay tag-checked and test-gated. Update the CHANGELOG and bump `frontend/package.json` in the same PR as any release-worthy change.
 
 ## Code Style Guidelines
 
@@ -265,7 +272,8 @@ Every new backend module needs at least: one success test, one edge case, one fa
 
 ## Deployment
 
-- **Self-hosting**: root `Dockerfile` builds one image running FastAPI and serving the built frontend. `docker-compose.yml` runs it with a `./data` volume (SQLite); `docker-compose.postgres.yml` adds PostgreSQL; `docker-compose.homelab.yml` is the standalone loopback-only variant for `AUTH_MODE=none` (binds `127.0.0.1`). Published as `ghcr.io/juliendf/crosspilot` via `.github/workflows/docker-publish.yml`.
+- **Self-hosting**: root `Dockerfile` builds one image running FastAPI and serving the built frontend. `docker-compose.yml` runs it with a `./data` volume (SQLite); `docker-compose.postgres.yml` adds PostgreSQL; `docker-compose.homelab.yml` is the standalone loopback-only variant for `AUTH_MODE=none` (binds `127.0.0.1`). Published as `ghcr.io/juliendf/crosspilot` via `.github/workflows/docker-publish.yml` (gated on the test job).
+- **Releases**: tag-driven `.github/workflows/release.yml` creates a draft GitHub Release from the matching `docs/CHANGELOG.md` section; the tag must equal `frontend/package.json` `version`. Never create a release by hand from a differing version — bump `frontend/package.json` and add the dated CHANGELOG section first.
 - `.dockerignore` and `backend/.dockerignore` MUST exclude `.env`, `serviceAccountKey.json` and local database files.
 
 ## Collaboration
