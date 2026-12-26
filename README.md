@@ -1,6 +1,47 @@
 # CrossPilot
 
-AI-powered Hyrox and CrossFit hybrid training, in a single Docker container. CrossPilot generates personalized training sessions, paces them with a built-in smart timer, coaches you through them with an interactive chat, and builds adaptive multi-week training plans — all self-hostable on your own hardware with your choice of AI backend.
+AI-powered Hyrox and CrossFit hybrid training in a single Docker container. Self-hosted, with your choice of AI backend.
+
+Pre-1.0 alpha · AGPL-3.0 · Docker (self-hosted)
+
+[Documentation](https://crosspilot.julien.cloud/) · [Latest release](https://github.com/juliendf/crosspilot/releases/latest) · [Quickstart](https://crosspilot.julien.cloud/start/quickstart/) · [Guide](https://crosspilot.julien.cloud/start/why/)
+
+![CrossPilot workout screen with a generated session, smart timer and Coach H chat](site/public/shots/hero-workout.png)
+
+CrossPilot generates Hyrox and CrossFit sessions from 16 presets around your fitness level, intensity and equipment, paces them with a smart timer (FOR_TIME, AMRAP, EMOM, TABATA), coaches you through them in a streaming chat (Coach H, with in-place workout edits), and builds adaptive multi-week training plans.
+
+## What it is
+
+- Self-hosted: one Docker image runs the FastAPI backend and serves the React frontend. SQLite by default, PostgreSQL optional.
+- Provider-agnostic: Gemini by default, or any OpenAI-compatible endpoint — OpenAI, OpenRouter, Ollama, LM Studio.
+- Local-first: no telemetry; your data stays in `./data/crosspilot.db` (or your PostgreSQL) and AI requests go only to the provider you configure.
+
+## What it is not
+
+- Not a hosted service: there is no managed offering, you run it on your own hardware.
+- Not a native mobile app: the frontend is an installable web PWA.
+- Not a multi-tenant or billing platform: local accounts per instance, no tenant isolation, no billing.
+- Not 1.0: pre-1.0 alpha, only the latest image is supported, no API-stability guarantee.
+- No calendar, Strava/Garmin or social integrations yet.
+
+## Install
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/juliendf/crosspilot/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/juliendf/crosspilot/main/.env.example
+cp .env.example .env   # set SECRET_KEY and GEMINI_API_KEY (or AI_PROVIDER=openai_compatible)
+docker compose up -d   # → http://localhost:8000
+```
+
+Full instructions, local image build and PostgreSQL: [Quickstart](https://crosspilot.julien.cloud/start/quickstart/).
+
+## Privacy
+
+No telemetry, no account outside your instance. The provider API key saved in the admin dashboard is encrypted at rest (Fernet); the database itself is plain SQLite/PostgreSQL. Full details: [Privacy](https://crosspilot.julien.cloud/privacy/).
+
+## AI providers
+
+Gemini is the default (`GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`). Any OpenAI-compatible endpoint works with `AI_PROVIDER=openai_compatible`, `AI_BASE_URL`, `AI_MODEL` and an optional `AI_API_KEY`. Explicit env vars win over admin-dashboard settings; see [AI providers](https://crosspilot.julien.cloud/self-hosting/ai-providers/).
 
 ## Features
 
@@ -16,7 +57,7 @@ AI-powered Hyrox and CrossFit hybrid training, in a single Docker container. Cro
 - Single-user homelab mode (`AUTH_MODE=none`) that skips login entirely — requires the explicit `ALLOW_INSECURE_SINGLE_USER=true` opt-in and the loopback-only `docker-compose.homelab.yml`.
 - Mobile-friendly, installable PWA (React 18 + TypeScript + Vite + Tailwind CSS; FastAPI backend).
 
-## Self-Hosting Quickstart
+## Self-hosting guide
 
 Prerequisite: Docker (with the `docker compose` plugin) and `openssl`.
 
@@ -88,7 +129,7 @@ ALLOW_INSECURE_SINGLE_USER=true
 docker compose -f docker-compose.homelab.yml up -d
 ```
 
-The container refuses to start in production with `AUTH_MODE=none` but no `ALLOW_INSECURE_SINGLE_USER=true`, and `docker-compose.homelab.yml` binds the published port to `127.0.0.1`. Never expose that profile to the internet — see [Authentication & security](https://crosspilot.dev/self-hosting/auth-and-security/).
+The container refuses to start in production with `AUTH_MODE=none` but no `ALLOW_INSECURE_SINGLE_USER=true`, and `docker-compose.homelab.yml` binds the published port to `127.0.0.1`. Never expose that profile to the internet — see [Authentication & security](https://crosspilot.julien.cloud/self-hosting/auth-and-security/).
 
 ### Optional: PostgreSQL instead of SQLite
 
@@ -115,7 +156,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `AUTO_MIGRATE` | `true` | Apply pending Alembic migrations at application start (`run_migrations()`). Set `false` to manage migrations manually. The container image ships `AUTO_MIGRATE=false`: its CMD already runs `alembic upgrade head`, which is the single migration entry point in the container. |
 | `PORT` | `8000` | Port uvicorn binds to inside the container (`${PORT:-8000}`). Keep `8000` unless you also change the `docker-compose.yml` mapping; use `CROSSPILOT_PORT` for the host port. |
 | `CROSSPILOT_PORT` | `8000` | Host port published by `docker-compose.yml`. |
-| `CROSSPILOT_IMAGE` | *(compose-only; not read by the app)* | Image used by `docker-compose.yml` / `docker-compose.homelab.yml`. Defaults to `ghcr.io/juliendf/crosspilot:latest`; set to e.g. `crosspilot:local` to run a locally built image (see "Run it" above and [Docker & PostgreSQL](https://crosspilot.dev/self-hosting/docker/#pull-vs-build-the-image-locally)). |
+| `CROSSPILOT_IMAGE` | *(compose-only; not read by the app)* | Image used by `docker-compose.yml` / `docker-compose.homelab.yml`. Defaults to `ghcr.io/juliendf/crosspilot:latest`; set to e.g. `crosspilot:local` to run a locally built image (see "Run it" above and [Docker & PostgreSQL](https://crosspilot.julien.cloud/self-hosting/docker/#pull-vs-build-the-image-locally)). |
 | `COMMIT_SHA` | *(none)* | Build/commit identifier reported by `GET /health` and `GET /healthz` (`"unknown"` when unset). |
 | `TZ` | `UTC` | Container timezone (affects workout scheduling and week boundaries). |
 
@@ -153,7 +194,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | Variable | Default | Description |
 |---|---|---|
 | `AI_PROVIDER` | `gemini` | `gemini` or `openai_compatible`. |
-| `AI_ENCRYPTION_KEY` | *(none; falls back to `SECRET_KEY`)* | Optional dedicated key (at least 32 characters in production) used to encrypt the AI provider API key saved from the admin dashboard (`app_settings` row `ai_config`). When unset, a key is derived from `SECRET_KEY` so existing deployments keep working; a warning is logged once in production. Rotating either secret makes stored AI keys undecryptable — re-encrypt with `docker exec crosspilot python -m cli rotate-ai-key --from-key <previous-key>` (see the [auth & security guide](https://crosspilot.dev/self-hosting/auth-and-security/)). |
+| `AI_ENCRYPTION_KEY` | *(none; falls back to `SECRET_KEY`)* | Optional dedicated key (at least 32 characters in production) used to encrypt the AI provider API key saved from the admin dashboard (`app_settings` row `ai_config`). When unset, a key is derived from `SECRET_KEY` so existing deployments keep working; a warning is logged once in production. Rotating either secret makes stored AI keys undecryptable — re-encrypt with `docker exec crosspilot python -m cli rotate-ai-key --from-key <previous-key>` (see the [auth & security guide](https://crosspilot.julien.cloud/self-hosting/auth-and-security/)). |
 | `GEMINI_API_KEY` | *(none)* | Required when `AI_PROVIDER=gemini`. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model id used when `AI_PROVIDER=gemini`. |
 | `AI_BASE_URL` | *(none)* | OpenAI-compatible base URL, e.g. `http://host.docker.internal:11434/v1` (Ollama), `https://openrouter.ai/api/v1` (OpenRouter). |
@@ -165,7 +206,7 @@ All configuration comes from environment variables (see `backend/config.py`). No
 | `AI_SUPPORTS_TOOLS` | `auto` | `auto`, `true` or `false`. Controls tool calling (Coach H workout updates). Force `false` for endpoints without tool support. |
 | `CUSTOM_KNOWLEDGE_PATH` | `/data/custom_knowledge.md` | Optional markdown file (inside the persisted `/data` volume) appended to the AI system context — add your own training templates, constraints or preferences. |
 
-Precedence: an explicitly set AI variable above wins over AI settings saved in the admin dashboard / setup wizard; the stored settings only apply to fields the environment does not set. So putting `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env` preconfigures the provider with no admin step, and editing `.env` + restarting the container always takes effect. See [AI providers](https://crosspilot.dev/self-hosting/ai-providers/#precedence-env-vs-admin-settings).
+Precedence: an explicitly set AI variable above wins over AI settings saved in the admin dashboard / setup wizard; the stored settings only apply to fields the environment does not set. So putting `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env` preconfigures the provider with no admin step, and editing `.env` + restarting the container always takes effect. See [AI providers](https://crosspilot.julien.cloud/self-hosting/ai-providers/#precedence-env-vs-admin-settings).
 
 ### Serving (advanced)
 

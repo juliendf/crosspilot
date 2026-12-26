@@ -44,6 +44,7 @@ export default defineConfig({
             { label: "Why CrossPilot", slug: "start/why" },
             { label: "Quickstart", slug: "start/quickstart" },
             { label: "Your first workout", slug: "start/first-workout" },
+            { label: "Privacy & data", slug: "privacy" },
           ],
         },
         {
@@ -68,6 +69,14 @@ export default defineConfig({
             { label: "Environment variables", slug: "reference/environment" },
             { label: "API reference", slug: "reference/api" },
             { label: "Troubleshooting & FAQ", slug: "reference/troubleshooting" },
+            { label: "Status & known limits", slug: "reference/limits" },
+          ],
+        },
+        {
+          label: "Project",
+          items: [
+            { label: "Releases", link: `${repo}/releases` },
+            { label: "Changelog", link: `${repo}/blob/main/docs/CHANGELOG.md` },
           ],
         },
       ],

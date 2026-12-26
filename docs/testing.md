@@ -9,8 +9,8 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | Metric | Value |
 |--------|-------|
 | Framework | pytest 9.x + pytest-asyncio (asyncio_mode = auto) |
-| Test files | 39 |
-| Total tests | 1031 |
+| Test files | 41 |
+| Total tests | 1076 |
 | Runtime | ~24s |
 | Database | temporary file-backed SQLite (`Base.metadata.create_all`, `AUTO_MIGRATE=false`) |
 | Coverage floor | 90% enforced in CI (`--cov-fail-under=90`) |
@@ -39,6 +39,7 @@ The test suite uses **pytest** with **pytest-asyncio** to test the FastAPI backe
 | `test_rate_limit.py` | 14 | Rate limit tier config, enforcement, user profile endpoints |
 | `test_rate_limit_middleware.py` | 29 | Rate limit middleware internals: usage counters, `check_rate_limit`, atomic upserts |
 | `test_regenerate_routes.py` | 25 | `/api/workouts/regenerate` with previous-workout context |
+| `test_release_versions.py` | 16 | Version source of truth (`frontend/package.json` vs CHANGELOG vs `APP_VERSION` vs FastAPI), CHANGELOG format/dates, release and Docker publish workflow gating |
 | `test_retention.py` | 24 | `retention_service.py` batched cleanup (expired tokens/windows/events/legacy shares, dry-run, `cli prune`, migration 0006) |
 | `test_self_hosted_phase3.py` | 48 | Self-hosting migration invariants: SQLAlchemy storage, JWT auth, refresh rotation, token-version checks |
 | `test_static_spa.py` | 16 | Static SPA serving, catch-all routing, cache headers |
@@ -484,6 +485,7 @@ backend/
     test_rate_limit.py         # Rate limiting and user profile endpoint tests (14)
     test_rate_limit_middleware.py  # Rate limit middleware unit tests (29)
     test_regenerate_routes.py  # Regenerate endpoint tests (25)
+    test_release_versions.py   # Version source of truth and release workflow tests (16)
     test_self_hosted_phase3.py # Self-hosting storage/auth invariants (48)
     test_static_spa.py         # Static SPA serving tests (16)
     test_storage_content.py    # WOD/feedback persistence tests (9)
@@ -507,6 +509,8 @@ The repository includes a GitHub Actions workflow at `.github/workflows/backend-
 2. Installs Python and dependencies from `requirements.txt` and `requirements-dev.txt`.
 3. Runs the full test suite with coverage.
 4. Enforces a minimum coverage threshold of 90% (`--cov-fail-under=90`).
+
+The tag-driven `.github/workflows/release.yml` and the `test` job of `.github/workflows/docker-publish.yml` run the same suite before anything is published.
 
 ## Dependencies
 

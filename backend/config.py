@@ -15,16 +15,52 @@ The settings object is cached with `@lru_cache`; tests can invalidate it with
 `reset_settings_cache()` after mutating `os.environ`.
 """
 
+import json
 import logging
 import os
 from functools import lru_cache
-from typing import Literal, Optional
+from pathlib import Path
+from typing import Iterable, Literal, Optional
 
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "0.1.0"
+# `frontend/package.json` is the single source of truth for the project version.
+# In the repo the backend runs from `backend/`; in the container the Dockerfile
+# copies the frontend manifest to `/app/frontend/package.json`. A test in
+# `tests/test_release_versions.py` enforces that this value matches the newest
+# `docs/CHANGELOG.md` section and the release tag check.
+_VERSION_FALLBACK = "0.0.0"
+_VERSION_CANDIDATES = (
+    Path(__file__).resolve().parent.parent / "frontend" / "package.json",
+    Path(__file__).resolve().parent / "frontend" / "package.json",
+)
+
+
+def read_project_version(candidates: Iterable[Path] = _VERSION_CANDIDATES) -> str:
+    """Read the project version from the frontend package manifest.
+
+    Args:
+        candidates: Manifest paths to try in order; the first readable file with a
+            string ``version`` field wins.
+
+    Returns:
+        The ``version`` string, or ``"0.0.0"`` when no manifest is found.
+    """
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        version = data.get("version")
+        if isinstance(version, str) and version.strip():
+            return version.strip()
+    logger.warning("Project version manifest not found; reporting %s", _VERSION_FALLBACK)
+    return _VERSION_FALLBACK
+
+
+APP_VERSION = read_project_version()
 
 # Deterministic fallback secret used ONLY in development/pytest so tests and
 # local dev servers keep working without a configured SECRET_KEY.

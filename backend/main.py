@@ -16,6 +16,9 @@ from starlette.datastructures import Headers, MutableHeaders
 # Load environment variables
 load_dotenv()
 
+# Imported after load_dotenv() so the version lookup and settings see the env.
+from config import APP_VERSION
+
 logger = logging.getLogger(__name__)
 
 # Ceiling for request bodies on mutating routes. Well above any legitimate
@@ -146,7 +149,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="CrossPilot API",
     description="Backend API for CrossPilot",
-    version="0.1.0",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 
