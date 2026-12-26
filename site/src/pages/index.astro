@@ -78,13 +78,10 @@ const audienceNotFor = [
 ];
 
 const limits = [
-  "CrossPilot is pre-1.0 (0.x). Schema migrations run through Alembic, but between releases the database schema can change. Only the latest container image is supported — there is no long-term support for older tags.",
-  "There is no password-reset email. A forgotten password is reset with docker exec crosspilot python -m cli reset-password <email> or from the admin dashboard, which returns a temporary password.",
-  "The AI provider API key saved from the admin dashboard is encrypted at rest (Fernet, key from AI_ENCRYPTION_KEY or derived from SECRET_KEY). The rest of the database is not encrypted by the app — that is the job of your disk or volume.",
-  "AUTH_MODE=none (single-user homelab, no login) binds to loopback and refuses to start in production without ALLOW_INSECURE_SINGLE_USER=true. Never expose it to the internet.",
-  "Workout quality depends on the model you configure. AI failures return a generic client error with a stable error code; raw provider errors are never shown.",
-  "Backups are yours to run: the database lives in ./data/crosspilot.db (or your PostgreSQL).",
-  "Deliberately out of scope: multi-tenant SaaS billing, native mobile apps, social features.",
+  "Pre-1.0 (0.x): the database schema can change between releases, and only the latest container image is supported.",
+  "There is no password-reset email — reset a forgotten password from the admin dashboard or with docker exec crosspilot python -m cli reset-password <email>.",
+  "AUTH_MODE=none skips login and binds to loopback; it refuses to start in production without ALLOW_INSECURE_SINGLE_USER=true and must never be exposed to the internet.",
+  "Backups are yours to run; multi-tenant billing, native mobile apps and social features are deliberately out of scope.",
 ];
 
 const features = [
@@ -110,7 +107,7 @@ const features = [
   },
   {
     title: "Single-Container Self-Hosting",
-    body: "One Docker image runs the FastAPI backend and the React app. SQLite by default, PostgreSQL optional. Your data stays in your own database; AI requests go only to the provider you configure.",
+    body: "One Docker image runs the FastAPI backend and the React app. SQLite by default, PostgreSQL optional.",
   },
 ];
 
@@ -198,13 +195,20 @@ const steps = [
           <div class="hero-shot">
             <div class="window">
               <div class="window-bar"><span></span><span></span><span></span></div>
-              <img
-                src={url("shots/hero-workout.png")}
-                alt="CrossPilot workout screen with a generated session, smart timer and Coach H chat"
-                width="1440"
-                height="900"
-                loading="eager"
-              />
+              <a
+                href={url("shots/hero-workout.png")}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open full size"
+              >
+                <img
+                  src={url("shots/hero-workout.png")}
+                  alt="CrossPilot workout screen with a generated session, smart timer and Coach H chat"
+                  width="1440"
+                  height="900"
+                  loading="eager"
+                />
+              </a>
             </div>
           </div>
         </section>
@@ -224,19 +228,26 @@ const steps = [
         <section class="demo">
           <h2>What it looks like</h2>
           <p class="section-lede">
-            Captured from a fresh local instance with a sample account — no real data.
+            Captured from a fresh local instance with a sample account — no real data. Click any image to open it full size.
           </p>
           <div class="shot-grid">
             {
               shots.map((shot) => (
                 <figure>
-                  <img
-                    src={url(shot.src)}
-                    alt={shot.title}
-                    width="1440"
-                    height="900"
-                    loading="lazy"
-                  />
+                  <a
+                    href={url(shot.src)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Open ${shot.title} full size`}
+                  >
+                    <img
+                      src={url(shot.src)}
+                      alt={shot.title}
+                      width="1440"
+                      height="900"
+                      loading="lazy"
+                    />
+                  </a>
                   <figcaption>
                     <strong>{shot.title}</strong>
                     <span>{shot.body}</span>
@@ -263,10 +274,15 @@ const steps = [
         </section>
 
         <section class="honesty">
-          <h2>Status and limits</h2>
-          <ul>
-            {limits.map((item) => <li>{item}</li>)}
-          </ul>
+          <details>
+            <summary>Status and limits</summary>
+            <ul>
+              {limits.map((item) => <li>{item}</li>)}
+            </ul>
+            <p>
+              <a class="text-link" href={url("reference/limits/")}>Full status and known limits →</a>
+            </p>
+          </details>
         </section>
 
         <section class="features">
@@ -588,6 +604,12 @@ const steps = [
     background: var(--bg-soft);
   }
 
+  .window a,
+  .shot-grid a {
+    display: block;
+    cursor: zoom-in;
+  }
+
   .proof {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -712,14 +734,52 @@ const steps = [
   }
 
   .honesty {
-    padding: 60px 0 8px;
+    padding: 48px 0 8px;
   }
 
-  .honesty ul {
+  .honesty details {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
-    padding: 24px 28px 24px 44px;
+    padding: 0 24px;
+  }
+
+  .honesty summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 0;
+    font-size: clamp(20px, 2.2vw, 24px);
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+
+  .honesty summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .honesty summary::after {
+    content: "+";
+    font-size: 22px;
+    font-weight: 400;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .honesty details[open] summary::after {
+    content: "−";
+  }
+
+  .honesty details > ul {
+    padding: 0 0 4px 18px;
+    margin: 0;
+  }
+
+  .honesty details > p {
+    margin: 0 0 18px;
   }
 
   .honesty code,
@@ -1025,29 +1085,95 @@ const steps = [
   }
 
   @media (max-width: 620px) {
-    .nav-links .nav-secondary {
+    .nav {
+      padding: 16px 16px;
+    }
+
+    .nav-links {
+      gap: 14px;
+    }
+
+    /* Only the version badge and the Download CTA stay in the mobile header. */
+    .nav-links a:not(.nav-cta) {
       display: none;
     }
 
     .shot-grid,
     .grid,
-    .steps ol,
-    .doc-cards {
+    .steps ol {
       grid-template-columns: 1fr;
+    }
+
+    .doc-cards {
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .doc-card {
+      padding: 16px;
+    }
+
+    .grid article {
+      padding: 18px;
+    }
+
+    .shot-grid figcaption {
+      padding: 12px 14px 14px;
     }
 
     .proof {
-      grid-template-columns: 1fr;
+      grid-template-columns: 1fr 1fr;
     }
 
-    .proof div {
+    .proof div,
+    .proof div:nth-child(3) {
+      border-left: 1px solid var(--line);
+      padding-left: 14px;
+      padding-right: 10px;
+    }
+
+    .proof div:nth-child(odd) {
       border-left: 0;
       padding-left: 0;
-      border-bottom: 1px solid var(--line);
     }
 
-    .proof div:last-child {
-      border-bottom: 0;
+    .proof div:nth-child(n + 3) {
+      border-top: 1px solid var(--line);
+    }
+
+    .proof strong {
+      font-size: 24px;
+    }
+
+    .hero {
+      padding: 24px 0 8px;
+    }
+
+    .status-line {
+      margin-bottom: 22px;
+    }
+
+    .demo,
+    .features,
+    .steps {
+      padding-top: 48px;
+    }
+
+    .audience {
+      padding-top: 48px;
+    }
+
+    .privacy {
+      margin-top: 48px;
+      padding: 22px;
+    }
+
+    .docs-teaser {
+      padding: 48px 0 24px;
+    }
+
+    .footer-cta div {
+      padding: 20px 0;
     }
 
     .footer-note {

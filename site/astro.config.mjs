@@ -69,6 +69,7 @@ export default defineConfig({
             { label: "Environment variables", slug: "reference/environment" },
             { label: "API reference", slug: "reference/api" },
             { label: "Troubleshooting & FAQ", slug: "reference/troubleshooting" },
+            { label: "Status & known limits", slug: "reference/limits" },
           ],
         },
         {
