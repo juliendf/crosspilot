@@ -23,14 +23,16 @@ tag-driven release workflow refuses a tag that does not match.
   training plan, admin dashboard), used by the landing page and the README.
 - `/privacy/` documentation page: what is stored and where, what leaves the instance
   and when, cookies, retention defaults, how to delete data.
-- `/reference/limits/` documentation page: full status and known limits (pre-1.0
-  schema changes, no password-reset email, `AUTH_MODE=none` loopback rule, plaintext
-  database, deliberate non-goals).
-- Landing page restructured to the portfolio standard: hero with Download / Read the
-  guide / Source on GitHub CTAs and status line, proof strip, demo screenshots that
-  open full size on click, who it is for / who it is not for, a collapsed status and
-  limits block linking the full page, privacy section, footer CTA (Download latest,
-  Changelog, Report an issue, GitHub).
+- `/reference/limits/` documentation page: the limits moved off the landing page
+  (encryption at rest, `AUTH_MODE=none` loopback rule, AI failure behaviour, deliberate
+  non-goals) with cross-links to the guides that cover each one.
+- Landing page restructured to the portfolio standard: hero headline and lede,
+  Get started / Read the guide / Source on GitHub CTAs (the release stays linked from
+  the nav version badge and the footer Download latest) and status line, proof strip,
+  demo screenshots that open full size on click, What it does cards (incl. the
+  First-Run Setup Wizard), Three steps, who it is for / who it is not for, a short
+  Status and limits block linking the full page, privacy section, footer CTA
+  (Download latest, Changelog, Report an issue, GitHub).
 - Docs sidebar links to the releases and the changelog.
 - `APP_VERSION` in the backend (reported by `GET /api/config` and the OpenAPI schema)
   is now read from `frontend/package.json`, and the container image ships that file

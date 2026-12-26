@@ -78,10 +78,9 @@ const audienceNotFor = [
 ];
 
 const limits = [
-  "Pre-1.0 (0.x): the database schema can change between releases, and only the latest container image is supported.",
-  "There is no password-reset email — reset a forgotten password from the admin dashboard or with docker exec crosspilot python -m cli reset-password <email>.",
-  "AUTH_MODE=none skips login and binds to loopback; it refuses to start in production without ALLOW_INSECURE_SINGLE_USER=true and must never be exposed to the internet.",
-  "Backups are yours to run; multi-tenant billing, native mobile apps and social features are deliberately out of scope.",
+  "CrossPilot is pre-1.0 (0.x). Only the latest container image is supported, and the database schema can change between releases.",
+  "There is no password-reset email. A forgotten password is reset with docker exec crosspilot python -m cli reset-password <email> or from the admin dashboard, which returns a temporary password.",
+  "Backups are yours to run: the database lives in ./data/crosspilot.db (or your PostgreSQL).",
 ];
 
 const features = [
@@ -103,11 +102,11 @@ const features = [
   },
   {
     title: "Multi-Provider AI",
-    body: "Bring your own model: Gemini by default, or any OpenAI-compatible endpoint — OpenAI, OpenRouter, or a local Ollama or LM Studio. Your data goes only where you point it.",
+    body: "Bring your own model: Gemini by default, or any OpenAI-compatible endpoint — OpenAI, OpenRouter, Ollama or LM Studio.",
   },
   {
-    title: "Single-Container Self-Hosting",
-    body: "One Docker image runs the FastAPI backend and the React app. SQLite by default, PostgreSQL optional.",
+    title: "First-Run Setup Wizard",
+    body: "Create the admin account in the browser on first launch — no CLI bootstrap. Provider and rate-limit settings stay editable in the admin dashboard.",
   },
 ];
 
@@ -173,20 +172,22 @@ const steps = [
           <a class="nav-secondary" href={url("start/quickstart/")}>Quickstart</a>
           <a class="nav-secondary" href={repo}>GitHub</a>
           <VersionBadge version={version} href={releaseUrl} />
-          <a class="nav-cta" href={releaseUrl}>Download</a>
+          <a class="nav-cta" href={url("start/quickstart/")}>Get started</a>
         </nav>
       </header>
 
       <main>
+
         <section class="hero">
-          <h1>AI-powered Hyrox and CrossFit hybrid training, in a single Docker container.</h1>
+          <h1>Hybrid training that adapts to you,<br /><span class="accent">on your own hardware.</span></h1>
           <p class="lede">
-            Self-hosted, with your choice of AI backend. CrossPilot generates sessions around your
-            fitness level, intensity and equipment, paces them with a smart timer, coaches you through
-            them in a streaming chat, and builds adaptive multi-week training plans.
+            CrossPilot generates Hyrox and CrossFit sessions around your fitness level, intensity and
+            equipment, paces them with a smart timer, coaches you through them in a streaming chat, and
+            builds adaptive multi-week training plans — with the AI backend of your choice, Gemini or a
+            local model.
           </p>
           <div class="actions">
-            <a class="btn primary" href={releaseUrl}>Download</a>
+            <a class="btn primary" href={url("start/quickstart/")}>Get started</a>
             <a class="btn ghost" href={url("start/why/")}>Read the guide</a>
             <a class="btn ghost" href={repo}>Source on GitHub</a>
           </div>
@@ -258,33 +259,6 @@ const steps = [
           </div>
         </section>
 
-        <section class="audience">
-          <div>
-            <h2>Who it is for</h2>
-            <ul>
-              {audienceFor.map((item) => <li>{item}</li>)}
-            </ul>
-          </div>
-          <div>
-            <h2>Who it is not for</h2>
-            <ul>
-              {audienceNotFor.map((item) => <li>{item}</li>)}
-            </ul>
-          </div>
-        </section>
-
-        <section class="honesty">
-          <details>
-            <summary>Status and limits</summary>
-            <ul>
-              {limits.map((item) => <li>{item}</li>)}
-            </ul>
-            <p>
-              <a class="text-link" href={url("reference/limits/")}>Full status and known limits →</a>
-            </p>
-          </details>
-        </section>
-
         <section class="features">
           <h2>What it does</h2>
           <div class="grid">
@@ -313,6 +287,29 @@ const steps = [
             }
           </ol>
           <a class="text-link" href={url("start/quickstart/")}>The full quickstart →</a>
+        </section>
+
+        <section class="audience">
+          <div>
+            <h2>Who it is for</h2>
+            <ul>
+              {audienceFor.map((item) => <li>{item}</li>)}
+            </ul>
+          </div>
+          <div>
+            <h2 id="who-it-is-not-for">Who it is not for</h2>
+            <ul>
+              {audienceNotFor.map((item) => <li>{item}</li>)}
+            </ul>
+          </div>
+        </section>
+
+        <section class="honesty">
+          <h2>Status and limits</h2>
+          <ul>
+            {limits.map((item) => <li>{item}</li>)}
+          </ul>
+          <a class="text-link" href={url("reference/limits/")}>Full status and known limits →</a>
         </section>
 
         <section class="privacy">
@@ -508,6 +505,10 @@ const steps = [
     letter-spacing: -0.032em;
     font-weight: 680;
     text-wrap: balance;
+  }
+
+  h1 .accent {
+    color: var(--accent);
   }
 
   .lede {
@@ -737,49 +738,20 @@ const steps = [
     padding: 48px 0 8px;
   }
 
-  .honesty details {
+  .honesty h2 {
+    margin-bottom: 16px;
+  }
+
+  .honesty ul {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
-    padding: 0 24px;
+    padding: 22px 26px 22px 42px;
+    margin: 0 0 16px;
   }
 
-  .honesty summary {
-    cursor: pointer;
-    list-style: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 18px 0;
-    font-size: clamp(20px, 2.2vw, 24px);
-    font-weight: 650;
-    letter-spacing: -0.02em;
-  }
-
-  .honesty summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .honesty summary::after {
-    content: "+";
-    font-size: 22px;
-    font-weight: 400;
-    color: var(--accent);
-    line-height: 1;
-  }
-
-  .honesty details[open] summary::after {
-    content: "−";
-  }
-
-  .honesty details > ul {
-    padding: 0 0 4px 18px;
-    margin: 0;
-  }
-
-  .honesty details > p {
-    margin: 0 0 18px;
+  .honesty li:last-child {
+    margin-bottom: 0;
   }
 
   .honesty code,
